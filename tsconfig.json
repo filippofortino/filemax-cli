@@ -1,0 +1,15 @@
+{
+    "compilerOptions": {
+        "target": "ES2023",
+        "module": "NodeNext",
+        "moduleResolution": "NodeNext",
+        "strict": true,
+        "noUncheckedIndexedAccess": true,
+        "skipLibCheck": true,
+        "outDir": "dist",
+
+        "declaration": false,
+        "sourceMap": false
+    },
+    "include": ["src", "test", "bin/dev.ts"]
+}

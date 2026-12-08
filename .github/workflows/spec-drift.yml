@@ -1,0 +1,21 @@
+name: spec-drift
+
+# Fails when filemax.dev's API no longer matches the client in src/api/schema.ts.
+# Fix it with `npm run api:fetch && npm run api:generate`, then adjust the commands.
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+jobs:
+  spec-drift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run api:fetch && npm run api:generate
+      - run: git diff --exit-code src/api/schema.ts
