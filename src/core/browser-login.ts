@@ -4,9 +4,6 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { hostname } from 'node:os';
 
-const page = (message: string): string =>
-    `<!doctype html><meta charset="utf-8"><title>Filemax CLI</title><body style="font:16px system-ui;margin:4rem auto;max-width:32rem"><p>${message}</p>`;
-
 /**
  * The CLI half of a browser sign-in (OAuth-style PKCE): Filemax hands a one-time code back to 127.0.0.1,
  * and only this process knows the verifier that turns it into tokens.
@@ -33,15 +30,12 @@ export async function startBrowserSignIn(
             return;
         }
         const received = callback.searchParams.get('code');
+        // Filemax shows the outcome in its own design, so the tab doesn't depend on this process staying up.
         response
-            .writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-            .end(
-                page(
-                    received
-                        ? 'You are signed in. Close this tab and go back to the terminal.'
-                        : 'Sign-in cancelled. You can close this tab.',
-                ),
-            );
+            .writeHead(302, {
+                Location: `${url}/cli/${received ? 'signed-in' : 'cancelled'}`,
+            })
+            .end();
         if (received) settle.resolve(received);
         else settle.reject(new Error('Sign-in was cancelled in the browser.'));
     });

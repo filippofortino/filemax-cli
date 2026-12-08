@@ -389,8 +389,9 @@ describe('login', () => {
         expect(fake.exchanges).toEqual([]);
         const page = await fetch(
             `${callback}?code=good-code&state=${link.searchParams.get('state')}`,
+            { redirect: 'manual' },
         );
-        expect(await page.text()).toContain('signed in');
+        expect(page.headers.get('location')).toBe(`${fake.url}/cli/signed-in`);
 
         const { json, exitCode } = await login;
         expect(exitCode).toBe(0);
@@ -416,9 +417,11 @@ describe('login', () => {
     it('stops when the sign-in is cancelled in the browser', async () => {
         fake = await fakeFilemax();
         const { login, link } = await browserLogin(fake.url);
-        await fetch(
+        const page = await fetch(
             `http://127.0.0.1:${link.searchParams.get('port')}/callback?error=access_denied&state=${link.searchParams.get('state')}`,
+            { redirect: 'manual' },
         );
+        expect(page.headers.get('location')).toBe(`${fake.url}/cli/cancelled`);
 
         const { json, exitCode } = await login;
         expect(exitCode).toBe(1);
