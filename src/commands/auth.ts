@@ -208,10 +208,12 @@ export class Logout extends FilemaxCommand {
         }
 
         // Re-read: another filemax may have saved an account, or a new token for one, while the revokes ran.
-        const revokedTokens = new Set(leaving.map((account) => account.token));
+        const entry = (account: Account) =>
+            `${accountKey(account)} ${account.token}`;
+        const revoked = new Set(leaving.map(entry));
         const latest = await readConfig();
         config.accounts = latest.accounts.filter(
-            (account) => !revokedTokens.has(account.token),
+            (account) => !revoked.has(entry(account)),
         );
         config.current = config.accounts.some(
             (account) => accountKey(account) === latest.current,
