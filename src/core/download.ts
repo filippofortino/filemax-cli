@@ -1,7 +1,7 @@
 import { createWriteStream } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { access, mkdir, open, realpath, rename, rm } from 'node:fs/promises';
-import { dirname, resolve, sep } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
@@ -66,7 +66,8 @@ export async function downloadTo(
     await assertInside(existing);
     await mkdir(dirname(target), { recursive: true });
     await assertInside(dirname(target));
-    const partial = `${target}.${randomUUID()}.part`;
+    // A fixed-length name: a long file name plus a suffix could pass the file system's limit.
+    const partial = join(dirname(target), `.${randomUUID()}.part`);
     // Opened before the try: if it already exists, it isn't ours to remove.
     const file = await open(partial, 'wx');
     try {

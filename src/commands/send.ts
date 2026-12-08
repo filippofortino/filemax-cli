@@ -31,20 +31,25 @@ export class Send extends FilemaxCommand {
 
     static override flags = {
         title: Flags.string({
+            exclusive: ['resume'],
             description: 'Title shown on the transfer page',
         }),
         message: Flags.string({
+            exclusive: ['resume'],
             description: 'Message for the people you send it to',
         }),
         expires: Flags.option({
             options: ['1', '7', '14', '30'] as const,
             description: 'Days until the link expires',
             default: '7',
+            exclusive: ['resume'],
         })(),
         members: Flags.boolean({
+            exclusive: ['resume'],
             description: "Only your organization's members can open the link",
         }),
         password: Flags.string({
+            exclusive: ['resume'],
             description:
                 'Protect a public link with a password (8 characters or more)',
         }),
@@ -127,14 +132,18 @@ export class Send extends FilemaxCommand {
 
         try {
             await eachLimit(pairs, FILES_AT_ONCE, async ([file, remote]) =>
-                this.upload(draft.id, file, remote, (bytes) =>
-                    bar?.advance(bytes),
+                this.upload(
+                    draft.id,
+                    file,
+                    remote,
+                    Boolean(flags.resume),
+                    (bytes) => bar?.advance(bytes),
                 ),
             );
         } catch (error) {
             bar?.error('Upload stopped');
             this.logToStderr(
-                `Nothing is lost: run \`filemax send --resume ${draft.id} ${paths.map(shellQuote).join(' ')}\` to finish it.`,
+                `Nothing is lost: run \`filemax send --resume ${draft.id} -- ${paths.map(shellQuote).join(' ')}\` to finish it.`,
             );
             throw error;
         }
@@ -204,11 +213,20 @@ export class Send extends FilemaxCommand {
         transferId: string,
         file: LocalFile,
         remote: TransferFile,
+        resuming: boolean,
         advance: (bytes: number) => void,
     ): Promise<void> {
         const api = await this.api();
         const path = { transfer: transferId, file: remote.id };
         if (remote.status === 'ready') return advance(file.size);
+        // Storage may have assembled the file before an earlier completion failed: finishing it comes first.
+        if (resuming) {
+            const { response } = await api.POST(
+                '/transfers/{transfer}/files/{file}/complete',
+                { params: { path } },
+            );
+            if (response.ok) return advance(file.size);
+        }
 
         const parts = Array.from(
             { length: partCount(file.size, remote.part_size) },

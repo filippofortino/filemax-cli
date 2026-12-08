@@ -335,6 +335,31 @@ describe('send and download', () => {
         expect(fake.storageAuth.length - before).toBe(1);
     });
 
+    it('resumes by completing a file whose parts were all uploaded', async () => {
+        const paths = await sampleFiles();
+        await filemax('send', ...paths);
+        const [first] = [...fake.transfers.values()];
+        first!.status = 'draft';
+        first!.files[0]!.status = 'uploading';
+        const before = fake.storageAuth.length;
+
+        const { json } = await filemax('send', '--resume', first!.id, ...paths);
+        expect(json.status).toBe('ready');
+        expect(fake.storageAuth.length).toBe(before);
+    });
+
+    it('refuses sharing options that a resumed draft would ignore', async () => {
+        const paths = await sampleFiles();
+        const { exitCode } = await filemax(
+            'send',
+            '--resume',
+            't1',
+            '--members',
+            ...paths,
+        );
+        expect(exitCode).toBe(2);
+    });
+
     it('refuses to resume with different files', async () => {
         const paths = await sampleFiles();
         await filemax('send', ...paths);
