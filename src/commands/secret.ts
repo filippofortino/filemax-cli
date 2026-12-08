@@ -75,7 +75,8 @@ export class SecretCreate extends FilemaxCommand {
                 },
             }),
         );
-        const link = `${data.url}#${key}`;
+        // With --split the key travels apart, so the link must not carry it.
+        const link = flags.split ? data.url! : `${data.url}#${key}`;
         const limits = `Opens ${data.max_views === 1 ? 'once' : `${data.max_views} times`}, until ${formatDate(data.expires_at)}.`;
         if (flags.split) {
             this.log(`Link: ${data.url}\nKey:  ${formatKey(key)}\n${limits}`);

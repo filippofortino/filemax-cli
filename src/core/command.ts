@@ -198,7 +198,8 @@ export function describeError(status: number, error: unknown): string {
 
 /** Everything piped in, as it came. */
 export async function readStdin(): Promise<string> {
-    let input = '';
-    for await (const chunk of process.stdin) input += chunk;
-    return input;
+    // Decode once at the end, so a character split across chunks survives.
+    const chunks: Buffer[] = [];
+    for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+    return Buffer.concat(chunks).toString('utf8');
 }

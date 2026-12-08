@@ -114,7 +114,9 @@ async function fakeFilemax(options: { failPartOnce?: number } = {}) {
                 },
             };
         }
-        const bearer = request.headers.authorization?.replace(/^Bearer /, '');
+        const bearer = /^Bearer (.+)$/.exec(
+            request.headers.authorization ?? '',
+        )?.[1];
         if (!bearer || !validTokens.has(bearer)) {
             response
                 .writeHead(401, { 'Content-Type': 'application/json' })
@@ -264,6 +266,33 @@ async function fakeFilemax(options: { failPartOnce?: number } = {}) {
 }
 
 let fake: Awaited<ReturnType<typeof fakeFilemax>>;
+
+/** Starts `login --browser` and waits (at most 5s) for the sign-in link it prints on stderr. */
+async function browserLogin(url: string) {
+    process.env.BROWSER = 'none';
+    let stderr = '';
+    const spy = vi
+        .spyOn(console, 'error')
+        .mockImplementation((line: unknown) => {
+            stderr += String(line);
+        });
+    const login = filemax('login', '--browser', '--url', url);
+    let ended = false;
+    void login.finally(() => (ended = true));
+    try {
+        for (
+            const deadline = Date.now() + 5000;
+            Date.now() < deadline && !ended;
+        ) {
+            const found = /http\S+\/cli\/authorize\S+/.exec(stderr)?.[0];
+            if (found) return { login, link: new URL(found) };
+            await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        throw new Error(`login printed no sign-in link: ${stderr}`);
+    } finally {
+        spy.mockRestore();
+    }
+}
 let work: string;
 
 beforeEach(async () => {
@@ -347,26 +376,13 @@ describe('login', () => {
 
     it('signs in through the browser with a PKCE-bound code, one token per organization', async () => {
         fake = await fakeFilemax();
-        process.env.BROWSER = 'none';
-        let stderr = '';
-        const spy = vi
-            .spyOn(console, 'error')
-            .mockImplementation((line: unknown) => {
-                stderr += String(line);
-            });
-        const login = filemax('login', '--browser', '--url', fake.url);
-        let link: URL | undefined;
-        while (!link) {
-            await new Promise((resolve) => setTimeout(resolve, 10));
-            const found = /http\S+\/cli\/authorize\S+/.exec(stderr)?.[0];
-            if (found) link = new URL(found);
-        }
-        spy.mockRestore();
+        const { login, link } = await browserLogin(fake.url);
         const callback = `http://127.0.0.1:${link.searchParams.get('port')}/callback`;
 
         expect(
             (await fetch(`${callback}?code=good-code&state=forged`)).status,
         ).toBe(404);
+        expect(fake.exchanges).toEqual([]);
         const page = await fetch(
             `${callback}?code=good-code&state=${link.searchParams.get('state')}`,
         );
@@ -377,6 +393,7 @@ describe('login', () => {
         expect(
             json.organizations.map((org: { name: string }) => org.name),
         ).toEqual(['Personal', 'Mediamax']);
+        expect(fake.exchanges).toHaveLength(1);
         const [exchange] = fake.exchanges;
         expect(
             createHash('sha256')
@@ -394,21 +411,7 @@ describe('login', () => {
 
     it('stops when the sign-in is cancelled in the browser', async () => {
         fake = await fakeFilemax();
-        process.env.BROWSER = 'none';
-        let stderr = '';
-        const spy = vi
-            .spyOn(console, 'error')
-            .mockImplementation((line: unknown) => {
-                stderr += String(line);
-            });
-        const login = filemax('login', '--browser', '--url', fake.url);
-        let link: URL | undefined;
-        while (!link) {
-            await new Promise((resolve) => setTimeout(resolve, 10));
-            const found = /http\S+\/cli\/authorize\S+/.exec(stderr)?.[0];
-            if (found) link = new URL(found);
-        }
-        spy.mockRestore();
+        const { login, link } = await browserLogin(fake.url);
         await fetch(
             `http://127.0.0.1:${link.searchParams.get('port')}/callback?error=access_denied&state=${link.searchParams.get('state')}`,
         );
@@ -631,7 +634,9 @@ describe('secrets', () => {
             'secret:create',
             '--file',
             join(work, 'key.txt'),
+            '--split',
         );
+        expect(created.link).toBe(`${fake.url}/s/abc`);
 
         expect((await filemax('secret:list')).json.data).toHaveLength(1);
         expect((await filemax('secret:revoke', created.id)).exitCode).toBe(2);

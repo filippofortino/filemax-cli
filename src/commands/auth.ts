@@ -59,6 +59,16 @@ export class Login extends FilemaxCommand {
         const { flags } = await this.parse(Login);
         const url = normalizeUrl(flags.url);
         assertSecureUrl(url);
+        // A terminal with nobody to approve (-n, --json, CI) must not sit waiting for a browser.
+        if (
+            !flags.browser &&
+            !flags.token &&
+            !this.interactive &&
+            process.stdin.isTTY
+        )
+            this.error('Missing --token. Pipe a token in, or pass --browser.', {
+                exit: 2,
+            });
         const signedIn =
             flags.browser || (!flags.token && process.stdin.isTTY)
                 ? await this.signInWithBrowser(url)
@@ -197,18 +207,23 @@ export class Logout extends FilemaxCommand {
             }
         }
 
-        config.accounts = config.accounts.filter(
-            (account) => !leaving.includes(account),
+        // Re-read: another filemax may have saved an account while the revokes ran.
+        const leftKeys = new Set(leaving.map(accountKey));
+        const latest = await readConfig();
+        config.accounts = latest.accounts.filter(
+            (account) => !leftKeys.has(accountKey(account)),
         );
-        config.current = config.accounts[0]
-            ? accountKey(config.accounts[0])
-            : undefined;
+        config.current =
+            latest.current && !leftKeys.has(latest.current)
+                ? latest.current
+                : config.accounts[0] && accountKey(config.accounts[0]);
         await writeConfig(config);
 
+        const now = currentAccount(config);
         this.log(
             leaving.length === 0
                 ? 'You were not signed in.'
-                : `Signed out${config.accounts[0] ? `. Now using ${config.accounts[0].organization.name}` : ''}.`,
+                : `Signed out${now ? `. Now using ${now.organization.name}` : ''}.`,
         );
         return { removed: leaving.length, not_revoked: notRevoked };
     }
