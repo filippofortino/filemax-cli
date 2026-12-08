@@ -1,0 +1,2637 @@
+{
+    "openapi": "3.1.2",
+    "info": {
+        "title": "Filemax API",
+        "version": "1.0.0",
+        "description": "Send and receive files from scripts and tools: everything the web app's **Transfers**, **Received** and **Drops** pages do.\n\n## Authentication\n\nCreate a token in **Settings \u203a API tokens** and send it as a bearer token:\n\n```\nAuthorization: Bearer fmx_\u2026\n```\n\nEach token works in **one organization**, chosen when you create it: it only sees and creates transfers and Drops there. A **Read only** token can list and download; anything that changes something needs **Full access**. A token stops working when it expires, when you revoke it, or when you leave its organization.\n\n## Sending files\n\n1. **Create a transfer** with each file's name and size. The response lists each file's `id` and `part_size`.\n2. **Sign parts** of a file, up to 100 at a time. Part `n` is the bytes from `(n - 1) \u00d7 part_size` up to `n \u00d7 part_size`, or to the end of the file.\n3. **PUT** each part's bytes to its `url`, with its `headers`. Skip parts marked `completed`: that's how an interrupted upload resumes.\n4. **Complete** each file once all its parts are up. If that call fails or times out, retry it before signing again: storage may already have the whole file.\n5. **Finalize** the transfer. Its `url` is the link to share.\n\nUpload and download URLs usually point at the storage service. Send your token only to this API's host, never to a storage URL.\n\n## Errors and limits\n\nErrors are JSON with a `message`, plus `errors` by field for a `422`. Records outside the token's organization look missing (`404`).\n\nYou can make 600 requests a minute. Past that you get a `429`: wait for the seconds in `Retry-After`. Retry a `503` after a short wait."
+    },
+    "servers": [
+        {
+            "url": "https:\/\/filemax.dev\/api\/v1"
+        }
+    ],
+    "tags": [
+        {
+            "name": "Account",
+            "description": "Check who a token acts as."
+        },
+        {
+            "name": "Transfers",
+            "description": "Files you send behind one link."
+        },
+        {
+            "name": "Uploads",
+            "description": "Upload a draft transfer's files in parts, complete each file, then finalize the transfer. See **Sending files** in the introduction."
+        },
+        {
+            "name": "Received",
+            "description": "Uploads people sent you through your Drops."
+        },
+        {
+            "name": "Drops",
+            "description": "Links anyone can upload files to."
+        }
+    ],
+    "security": [
+        {
+            "http": []
+        }
+    ],
+    "paths": {
+        "\/user": {
+            "get": {
+                "operationId": "user",
+                "description": "Who the token acts as, in which organization, and with which abilities: a CLI's \"whoami\".",
+                "summary": "Get the current user",
+                "tags": ["Account"],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "content": {
+                            "application\/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "id": {
+                                                    "type": "string"
+                                                },
+                                                "name": {
+                                                    "type": "string"
+                                                },
+                                                "email": {
+                                                    "type": "string"
+                                                },
+                                                "organization": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "id": {
+                                                            "type": "string"
+                                                        },
+                                                        "name": {
+                                                            "type": "string"
+                                                        },
+                                                        "personal": {
+                                                            "type": "boolean"
+                                                        }
+                                                    },
+                                                    "required": [
+                                                        "id",
+                                                        "name",
+                                                        "personal"
+                                                    ]
+                                                },
+                                                "abilities": {
+                                                    "type": "array",
+                                                    "items": {
+                                                        "type": "string"
+                                                    }
+                                                },
+                                                "token_expires_at": {
+                                                    "type": ["string", "null"]
+                                                }
+                                            },
+                                            "required": [
+                                                "id",
+                                                "name",
+                                                "email",
+                                                "organization",
+                                                "abilities",
+                                                "token_expires_at"
+                                            ]
+                                        }
+                                    },
+                                    "required": ["data"]
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "$ref": "#\/components\/responses\/AuthenticationException"
+                    }
+                }
+            }
+        },
+        "\/transfers": {
+            "get": {
+                "operationId": "transfers.index",
+                "description": "Your transfers in the token's organization, newest first. Drafts still uploading are left out.",
+                "summary": "List transfers",
+                "tags": ["Transfers"],
+                "parameters": [
+                    {
+                        "name": "filter",
+                        "in": "query",
+                        "schema": {
+                            "type": ["string", "null"],
+                            "enum": ["all", "public", "members", null]
+                        }
+                    },
+                    {
+                        "name": "status",
+                        "in": "query",
+                        "schema": {
+                            "type": ["string", "null"],
+                            "enum": ["all", "active", "soon", "expired", null]
+                        }
+                    },
+                    {
+                        "name": "search",
+                        "in": "query",
+                        "schema": {
+                            "type": ["string", "null"],
+                            "maxLength": 255
+                        }
+                    },
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "schema": {
+                            "type": ["integer", "null"],
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "per_page",
+                        "in": "query",
+                        "schema": {
+                            "type": ["integer", "null"],
+                            "minimum": 1,
+                            "maximum": 50
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Paginated set of `Transfer`",
+                        "content": {
+                            "application\/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#\/components\/schemas\/Transfer"
+                                            }
+                                        },
+                                        "links": {
+                                            "type": "object",
+                                            "properties": {
+                                                "first": {
+                                                    "type": ["string", "null"]
+                                                },
+                                                "last": {
+                                                    "type": ["string", "null"]
+                                                },
+                                                "prev": {
+                                                    "type": ["string", "null"]
+                                                },
+                                                "next": {
+                                                    "type": ["string", "null"]
+                                                }
+                                            },
+                                            "required": [
+                                                "first",
+                                                "last",
+                                                "prev",
+                                                "next"
+                                            ]
+                                        },
+                                        "meta": {
+                                            "type": "object",
+                                            "properties": {
+                                                "current_page": {
+                                                    "type": "integer",
+                                                    "minimum": 1
+                                                },
+                                                "from": {
+                                                    "type": ["integer", "null"],
+                                                    "minimum": 1
+                                                },
+                                                "last_page": {
+                                                    "type": "integer",
+                                                    "minimum": 1
+                                                },
+                                                "links": {
+                                                    "type": "array",
+                                                    "description": "Generated paginator links.",
+                                                    "items": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                            "url": {
+                                                                "type": [
+                                                                    "string",
+                                                                    "null"
+                                                                ]
+                                                            },
+                                                            "label": {
+                                                                "type": "string"
+                                                            },
+                                                            "active": {
+                                                                "type": "boolean"
+                                                            }
+                                                        },
+                                                        "required": [
+                                                            "url",
+                                                            "label",
+                                                            "active"
+                                                        ]
+                                                    }
+                                                },
+                                                "path": {
+                                                    "type": ["string", "null"],
+                                                    "description": "Base path for paginator generated URLs."
+                                                },
+                                                "per_page": {
+                                                    "type": "integer",
+                                                    "description": "Number of items shown per page.",
+                                                    "minimum": 0
+                                                },
+                                                "to": {
+                                                    "type": ["integer", "null"],
+                                                    "description": "Number of the last item in the slice.",
+                                                    "minimum": 1
+                                                },
+                                                "total": {
+                                                    "type": "integer",
+                                                    "description": "Total number of items being paginated.",
+                                                    "minimum": 0
+                                                }
+                                            },
+                                            "required": [
+                                                "current_page",
+                                                "from",
+                                                "last_page",
+                                                "links",
+                                                "path",
+                                                "per_page",
+                                                "to",
+                                                "total"
+                                            ]
+                                        }
+                                    },
+                                    "required": ["data", "links", "meta"]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "$ref": "#\/components\/responses\/AuthorizationException"
+                    },
+                    "401": {
+                        "$ref": "#\/components\/responses\/AuthenticationException"
+                    },
+                    "422": {
+                        "$ref": "#\/components\/responses\/ValidationException"
+                    }
+                }
+            },
+            "post": {
+                "operationId": "transfers.store",
+                "description": "Starts a draft in the token's organization. Upload each file's parts, complete each file, then finalize to get the link.",
+                "summary": "Create a transfer",
+                "tags": ["Transfers"],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application\/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "title": {
+                                        "type": ["string", "null"],
+                                        "maxLength": 255
+                                    },
+                                    "message": {
+                                        "type": ["string", "null"],
+                                        "maxLength": 5000
+                                    },
+                                    "visibility": {
+                                        "type": "string",
+                                        "description": "`members` limits the link to the organization's members. Personal has nobody to restrict a link to, so it only takes `public`.",
+                                        "enum": ["public", "members"]
+                                    },
+                                    "password_protected": {
+                                        "type": "boolean"
+                                    },
+                                    "password": {
+                                        "type": ["string", "null"],
+                                        "minLength": 8
+                                    },
+                                    "expires_in_days": {
+                                        "type": "integer",
+                                        "enum": [1, 7, 14, 30]
+                                    },
+                                    "files": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "properties": {
+                                                "name": {
+                                                    "type": "string",
+                                                    "maxLength": 255
+                                                },
+                                                "size": {
+                                                    "type": "integer",
+                                                    "minimum": 0
+                                                },
+                                                "type": {
+                                                    "type": ["string", "null"],
+                                                    "maxLength": 255
+                                                },
+                                                "folder": {
+                                                    "type": ["string", "null"],
+                                                    "maxLength": 1024
+                                                }
+                                            },
+                                            "required": ["name", "size"]
+                                        },
+                                        "minItems": 1,
+                                        "maxItems": 1000
+                                    }
+                                },
+                                "required": [
+                                    "visibility",
+                                    "expires_in_days",
+                                    "files"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": {
+                        "description": "`Transfer`",
+                        "content": {
+                            "application\/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#\/components\/schemas\/Transfer"
+                                        }
+                                    },
+                                    "required": ["data"]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "$ref": "#\/components\/responses\/AuthorizationException"
+                    },
+                    "401": {
+                        "$ref": "#\/components\/responses\/AuthenticationException"
+                    },
+                    "422": {
+                        "$ref": "#\/components\/responses\/ValidationException"
+                    }
+                }
+            }
+        },
+        "\/transfers\/{transfer}": {
+            "get": {
+                "operationId": "transfers.show",
+                "description": "Includes drafts that are still uploading.",
+                "summary": "Get a transfer",
+                "tags": ["Transfers"],
+                "parameters": [
+                    {
+                        "name": "transfer",
+                        "in": "path",
+                        "required": true,
+                        "description": "The transfer ID",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "`Transfer`",
+                        "content": {
+                            "application\/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#\/components\/schemas\/Transfer"
+                                        }
+                                    },
+                                    "required": ["data"]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "$ref": "#\/components\/responses\/AuthorizationException"
+                    },
+                    "404": {
+                        "$ref": "#\/components\/responses\/ModelNotFoundException"
+                    },
+                    "401": {
+                        "$ref": "#\/components\/responses\/AuthenticationException"
+                    }
+                }
+            },
+            "delete": {
+                "operationId": "transfers.destroy",
+                "description": "Cancels a draft or stops a link working. The files are deleted shortly after.",
+                "summary": "Delete a transfer",
+                "tags": ["Transfers"],
+                "parameters": [
+                    {
+                        "name": "transfer",
+                        "in": "path",
+                        "required": true,
+                        "description": "The transfer ID",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No content"
+                    },
+                    "403": {
+                        "$ref": "#\/components\/responses\/AuthorizationException"
+                    },
+                    "404": {
+                        "$ref": "#\/components\/responses\/ModelNotFoundException"
+                    },
+                    "401": {
+                        "$ref": "#\/components\/responses\/AuthenticationException"
+                    }
+                }
+            }
+        },
+        "\/transfers\/{transfer}\/files\/{file}\/download": {
+            "post": {
+                "operationId": "transfers.files.download",
+                "description": "Returns a link to the file's bytes, valid for 5 minutes. Works for your transfers, files you received through a Drop,\nand colleagues' members-only transfers. Counts as a download.",
+                "summary": "Download a file",
+                "tags": ["Transfers"],
+                "parameters": [
+                    {
+                        "name": "transfer",
+                        "in": "path",
+                        "required": true,
+                        "description": "The transfer ID",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    },
+                    {
+                        "name": "file",
+                        "in": "path",
+                        "required": true,
+                        "description": "The file ID",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "content": {
+                            "application\/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "url": {
+                                                    "type": "string"
+                                                },
+                                                "expires_at": {
+                                                    "type": "string"
+                                                }
+                                            },
+                                            "required": ["url", "expires_at"]
+                                        }
+                                    },
+                                    "required": ["data"]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "$ref": "#\/components\/responses\/ModelNotFoundException"
+                    },
+                    "401": {
+                        "$ref": "#\/components\/responses\/AuthenticationException"
+                    }
+                }
+            }
+        },
+        "\/transfers\/{transfer}\/extend": {
+            "post": {
+                "operationId": "transfers.extend",
+                "description": "Adds 7 days. Available in the last 7 days before expiry and for 30 days after. Send the `expires_at` you last read,\nso two extensions at once don't add 14 days.",
+                "summary": "Extend a transfer",
+                "tags": ["Transfers"],
+                "parameters": [
+                    {
+                        "name": "transfer",
+                        "in": "path",
+                        "required": true,
+                        "description": "The transfer ID",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application\/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "expected_expires_at": {
+                                        "type": "string",
+                                        "format": "date-time"
+                                    }
+                                },
+                                "required": ["expected_expires_at"]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "`Transfer`",
+                        "content": {
+                            "application\/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#\/components\/schemas\/Transfer"
+                                        }
+                                    },
+                                    "required": ["data"]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "$ref": "#\/components\/responses\/ModelNotFoundException"
+                    },
+                    "401": {
+                        "$ref": "#\/components\/responses\/AuthenticationException"
+                    },
+                    "422": {
+                        "$ref": "#\/components\/responses\/ValidationException"
+                    },
+                    "403": {
+                        "$ref": "#\/components\/responses\/AuthorizationException"
+                    }
+                }
+            }
+        },
+        "\/transfers\/{transfer}\/recipients": {
+            "post": {
+                "operationId": "transfers.recipients.store",
+                "description": "Sends each address its own link, so you can see who opened it. Up to 10 addresses per request and 50 emails an hour.",
+                "summary": "Email a transfer",
+                "tags": ["Transfers"],
+                "parameters": [
+                    {
+                        "name": "transfer",
+                        "in": "path",
+                        "required": true,
+                        "description": "The transfer ID",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application\/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "emails": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "string",
+                                            "format": "email",
+                                            "maxLength": 255
+                                        },
+                                        "minItems": 1,
+                                        "maxItems": 10
+                                    }
+                                },
+                                "required": ["emails"]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "204": {
+                        "description": "No content"
+                    },
+                    "403": {
+                        "$ref": "#\/components\/responses\/AuthorizationException"
+                    },
+                    "404": {
+                        "$ref": "#\/components\/responses\/ModelNotFoundException"
+                    },
+                    "401": {
+                        "$ref": "#\/components\/responses\/AuthenticationException"
+                    },
+                    "422": {
+                        "$ref": "#\/components\/responses\/ValidationException"
+                    }
+                }
+            }
+        },
+        "\/transfers\/{transfer}\/finalize": {
+            "post": {
+                "operationId": "transfers.finalize",
+                "description": "Creates the link once every file is complete; `url` is what you share. Finalizing again returns the same link.",
+                "summary": "Finalize a transfer",
+                "tags": ["Uploads"],
+                "parameters": [
+                    {
+                        "name": "transfer",
+                        "in": "path",
+                        "required": true,
+                        "description": "The transfer ID",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "`Transfer`",
+                        "content": {
+                            "application\/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#\/components\/schemas\/Transfer"
+                                        }
+                                    },
+                                    "required": ["data"]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "$ref": "#\/components\/responses\/ModelNotFoundException"
+                    },
+                    "401": {
+                        "$ref": "#\/components\/responses\/AuthenticationException"
+                    }
+                }
+            }
+        },
+        "\/transfers\/{transfer}\/files\/{file}\/parts": {
+            "post": {
+                "operationId": "transfers.files.parts.sign",
+                "description": "Returns where to `PUT` each part, valid for 10 minutes. Part `n` is bytes `(n-1) \u00d7 part_size` up to `n \u00d7 part_size`\n(or the end of the file). Skip parts marked `completed`: that's how an interrupted upload resumes.",
+                "summary": "Sign upload parts",
+                "tags": ["Uploads"],
+                "parameters": [
+                    {
+                        "name": "transfer",
+                        "in": "path",
+                        "required": true,
+                        "description": "The transfer ID",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    },
+                    {
+                        "name": "file",
+                        "in": "path",
+                        "required": true,
+                        "description": "The file ID",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application\/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "parts": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "integer",
+                                            "minimum": 1
+                                        },
+                                        "minItems": 1,
+                                        "maxItems": 100,
+                                        "uniqueItems": true
+                                    }
+                                },
+                                "required": ["parts"]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "content": {
+                            "application\/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "object",
+                                                "properties": {
+                                                    "part": {
+                                                        "type": "integer"
+                                                    },
+                                                    "url": {
+                                                        "type": "string"
+                                                    },
+                                                    "method": {
+                                                        "type": "string",
+                                                        "const": "PUT"
+                                                    },
+                                                    "headers": {
+                                                        "type": "object",
+                                                        "additionalProperties": {
+                                                            "type": "string"
+                                                        }
+                                                    },
+                                                    "completed": {
+                                                        "type": "boolean"
+                                                    }
+                                                },
+                                                "required": [
+                                                    "part",
+                                                    "url",
+                                                    "method",
+                                                    "headers",
+                                                    "completed"
+                                                ]
+                                            }
+                                        }
+                                    },
+                                    "required": ["data"]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "$ref": "#\/components\/responses\/ModelNotFoundException"
+                    },
+                    "401": {
+                        "$ref": "#\/components\/responses\/AuthenticationException"
+                    },
+                    "422": {
+                        "$ref": "#\/components\/responses\/ValidationException"
+                    }
+                }
+            }
+        },
+        "\/transfers\/{transfer}\/files\/{file}\/complete": {
+            "post": {
+                "operationId": "transfers.files.complete",
+                "description": "Call once every part of the file is uploaded. Completing a file twice is harmless.",
+                "summary": "Complete a file",
+                "tags": ["Uploads"],
+                "parameters": [
+                    {
+                        "name": "transfer",
+                        "in": "path",
+                        "required": true,
+                        "description": "The transfer ID",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    },
+                    {
+                        "name": "file",
+                        "in": "path",
+                        "required": true,
+                        "description": "The file ID",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "content": {
+                            "application\/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#\/components\/schemas\/TransferFile"
+                                        }
+                                    },
+                                    "required": ["data"]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "$ref": "#\/components\/responses\/ModelNotFoundException"
+                    },
+                    "401": {
+                        "$ref": "#\/components\/responses\/AuthenticationException"
+                    }
+                }
+            }
+        },
+        "\/received": {
+            "get": {
+                "operationId": "received.index",
+                "description": "Uploads people sent you through your Drops in the token's organization, newest first.",
+                "summary": "List received uploads",
+                "tags": ["Received"],
+                "parameters": [
+                    {
+                        "name": "search",
+                        "in": "query",
+                        "schema": {
+                            "type": ["string", "null"],
+                            "maxLength": 255
+                        }
+                    },
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "schema": {
+                            "type": ["integer", "null"],
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "per_page",
+                        "in": "query",
+                        "schema": {
+                            "type": ["integer", "null"],
+                            "minimum": 1,
+                            "maximum": 50
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Paginated set of `ReceivedUpload`",
+                        "content": {
+                            "application\/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#\/components\/schemas\/ReceivedUpload"
+                                            }
+                                        },
+                                        "links": {
+                                            "type": "object",
+                                            "properties": {
+                                                "first": {
+                                                    "type": ["string", "null"]
+                                                },
+                                                "last": {
+                                                    "type": ["string", "null"]
+                                                },
+                                                "prev": {
+                                                    "type": ["string", "null"]
+                                                },
+                                                "next": {
+                                                    "type": ["string", "null"]
+                                                }
+                                            },
+                                            "required": [
+                                                "first",
+                                                "last",
+                                                "prev",
+                                                "next"
+                                            ]
+                                        },
+                                        "meta": {
+                                            "type": "object",
+                                            "properties": {
+                                                "current_page": {
+                                                    "type": "integer",
+                                                    "minimum": 1
+                                                },
+                                                "from": {
+                                                    "type": ["integer", "null"],
+                                                    "minimum": 1
+                                                },
+                                                "last_page": {
+                                                    "type": "integer",
+                                                    "minimum": 1
+                                                },
+                                                "links": {
+                                                    "type": "array",
+                                                    "description": "Generated paginator links.",
+                                                    "items": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                            "url": {
+                                                                "type": [
+                                                                    "string",
+                                                                    "null"
+                                                                ]
+                                                            },
+                                                            "label": {
+                                                                "type": "string"
+                                                            },
+                                                            "active": {
+                                                                "type": "boolean"
+                                                            }
+                                                        },
+                                                        "required": [
+                                                            "url",
+                                                            "label",
+                                                            "active"
+                                                        ]
+                                                    }
+                                                },
+                                                "path": {
+                                                    "type": ["string", "null"],
+                                                    "description": "Base path for paginator generated URLs."
+                                                },
+                                                "per_page": {
+                                                    "type": "integer",
+                                                    "description": "Number of items shown per page.",
+                                                    "minimum": 0
+                                                },
+                                                "to": {
+                                                    "type": ["integer", "null"],
+                                                    "description": "Number of the last item in the slice.",
+                                                    "minimum": 1
+                                                },
+                                                "total": {
+                                                    "type": "integer",
+                                                    "description": "Total number of items being paginated.",
+                                                    "minimum": 0
+                                                }
+                                            },
+                                            "required": [
+                                                "current_page",
+                                                "from",
+                                                "last_page",
+                                                "links",
+                                                "path",
+                                                "per_page",
+                                                "to",
+                                                "total"
+                                            ]
+                                        }
+                                    },
+                                    "required": ["data", "links", "meta"]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "$ref": "#\/components\/responses\/AuthorizationException"
+                    },
+                    "401": {
+                        "$ref": "#\/components\/responses\/AuthenticationException"
+                    },
+                    "422": {
+                        "$ref": "#\/components\/responses\/ValidationException"
+                    }
+                }
+            }
+        },
+        "\/received\/{transfer}": {
+            "get": {
+                "operationId": "received.show",
+                "description": "With a Full access token it marks the upload as opened; a Read only token leaves it unread.\nDownload its files with the transfer download endpoint.",
+                "summary": "Get a received upload",
+                "tags": ["Received"],
+                "parameters": [
+                    {
+                        "name": "transfer",
+                        "in": "path",
+                        "required": true,
+                        "description": "The transfer ID",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "`ReceivedUpload`",
+                        "content": {
+                            "application\/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#\/components\/schemas\/ReceivedUpload"
+                                        }
+                                    },
+                                    "required": ["data"]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "$ref": "#\/components\/responses\/AuthorizationException"
+                    },
+                    "404": {
+                        "$ref": "#\/components\/responses\/ModelNotFoundException"
+                    },
+                    "401": {
+                        "$ref": "#\/components\/responses\/AuthenticationException"
+                    }
+                }
+            },
+            "delete": {
+                "operationId": "received.destroy",
+                "description": "Its files are deleted shortly after.",
+                "summary": "Delete a received upload",
+                "tags": ["Received"],
+                "parameters": [
+                    {
+                        "name": "transfer",
+                        "in": "path",
+                        "required": true,
+                        "description": "The transfer ID",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No content"
+                    },
+                    "403": {
+                        "$ref": "#\/components\/responses\/AuthorizationException"
+                    },
+                    "404": {
+                        "$ref": "#\/components\/responses\/ModelNotFoundException"
+                    },
+                    "401": {
+                        "$ref": "#\/components\/responses\/AuthenticationException"
+                    }
+                }
+            }
+        },
+        "\/drop-link\/blocked\/{blockedSender}": {
+            "delete": {
+                "operationId": "drop-link.blocked.destroy",
+                "summary": "Unblock a sender",
+                "tags": ["Received"],
+                "parameters": [
+                    {
+                        "name": "blockedSender",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No content"
+                    },
+                    "403": {
+                        "description": "An error",
+                        "content": {
+                            "application\/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "message": {
+                                            "type": "string",
+                                            "description": "Error overview.",
+                                            "examples": [""]
+                                        }
+                                    },
+                                    "required": ["message"]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "$ref": "#\/components\/responses\/ModelNotFoundException"
+                    },
+                    "401": {
+                        "$ref": "#\/components\/responses\/AuthenticationException"
+                    }
+                }
+            }
+        },
+        "\/received\/{transfer}\/block": {
+            "post": {
+                "operationId": "received.block",
+                "description": "For an upload received through your Drop link: nothing its sender sends through the link reaches you any more.\nTheir uploads still in progress in the token's organization stop now; any started before the link moved organization are\nrefused when they finish. Ones you already received stay. Unblock from your Drop link's `blocked` list.",
+                "summary": "Block a sender",
+                "tags": ["Received"],
+                "parameters": [
+                    {
+                        "name": "transfer",
+                        "in": "path",
+                        "required": true,
+                        "description": "The transfer ID",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "`ReceivedUpload`",
+                        "content": {
+                            "application\/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#\/components\/schemas\/ReceivedUpload"
+                                        }
+                                    },
+                                    "required": ["data"]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "$ref": "#\/components\/responses\/AuthorizationException"
+                    },
+                    "404": {
+                        "$ref": "#\/components\/responses\/ModelNotFoundException"
+                    },
+                    "401": {
+                        "$ref": "#\/components\/responses\/AuthenticationException"
+                    }
+                }
+            }
+        },
+        "\/drops": {
+            "get": {
+                "operationId": "drops.index",
+                "description": "Your Drops in the token's organization, newest first. `uploads_count` counts finished uploads.",
+                "summary": "List Drops",
+                "tags": ["Drops"],
+                "parameters": [
+                    {
+                        "name": "status",
+                        "in": "query",
+                        "schema": {
+                            "type": ["string", "null"],
+                            "enum": ["all", "open", "closed", null]
+                        }
+                    },
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "schema": {
+                            "type": ["integer", "null"],
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "per_page",
+                        "in": "query",
+                        "schema": {
+                            "type": ["integer", "null"],
+                            "minimum": 1,
+                            "maximum": 50
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Paginated set of `Drop`",
+                        "content": {
+                            "application\/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#\/components\/schemas\/Drop"
+                                            }
+                                        },
+                                        "links": {
+                                            "type": "object",
+                                            "properties": {
+                                                "first": {
+                                                    "type": ["string", "null"]
+                                                },
+                                                "last": {
+                                                    "type": ["string", "null"]
+                                                },
+                                                "prev": {
+                                                    "type": ["string", "null"]
+                                                },
+                                                "next": {
+                                                    "type": ["string", "null"]
+                                                }
+                                            },
+                                            "required": [
+                                                "first",
+                                                "last",
+                                                "prev",
+                                                "next"
+                                            ]
+                                        },
+                                        "meta": {
+                                            "type": "object",
+                                            "properties": {
+                                                "current_page": {
+                                                    "type": "integer",
+                                                    "minimum": 1
+                                                },
+                                                "from": {
+                                                    "type": ["integer", "null"],
+                                                    "minimum": 1
+                                                },
+                                                "last_page": {
+                                                    "type": "integer",
+                                                    "minimum": 1
+                                                },
+                                                "links": {
+                                                    "type": "array",
+                                                    "description": "Generated paginator links.",
+                                                    "items": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                            "url": {
+                                                                "type": [
+                                                                    "string",
+                                                                    "null"
+                                                                ]
+                                                            },
+                                                            "label": {
+                                                                "type": "string"
+                                                            },
+                                                            "active": {
+                                                                "type": "boolean"
+                                                            }
+                                                        },
+                                                        "required": [
+                                                            "url",
+                                                            "label",
+                                                            "active"
+                                                        ]
+                                                    }
+                                                },
+                                                "path": {
+                                                    "type": ["string", "null"],
+                                                    "description": "Base path for paginator generated URLs."
+                                                },
+                                                "per_page": {
+                                                    "type": "integer",
+                                                    "description": "Number of items shown per page.",
+                                                    "minimum": 0
+                                                },
+                                                "to": {
+                                                    "type": ["integer", "null"],
+                                                    "description": "Number of the last item in the slice.",
+                                                    "minimum": 1
+                                                },
+                                                "total": {
+                                                    "type": "integer",
+                                                    "description": "Total number of items being paginated.",
+                                                    "minimum": 0
+                                                }
+                                            },
+                                            "required": [
+                                                "current_page",
+                                                "from",
+                                                "last_page",
+                                                "links",
+                                                "path",
+                                                "per_page",
+                                                "to",
+                                                "total"
+                                            ]
+                                        }
+                                    },
+                                    "required": ["data", "links", "meta"]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "$ref": "#\/components\/responses\/AuthorizationException"
+                    },
+                    "401": {
+                        "$ref": "#\/components\/responses\/AuthenticationException"
+                    },
+                    "422": {
+                        "$ref": "#\/components\/responses\/ValidationException"
+                    }
+                }
+            },
+            "post": {
+                "operationId": "drops.store",
+                "description": "A link anyone can upload files to, in the token's organization. Share its `url`.",
+                "summary": "Create a Drop",
+                "tags": ["Drops"],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application\/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "title": {
+                                        "type": "string",
+                                        "maxLength": 255
+                                    },
+                                    "instructions": {
+                                        "type": ["string", "null"],
+                                        "maxLength": 2000
+                                    },
+                                    "accept_days": {
+                                        "type": "integer",
+                                        "enum": [1, 7, 14, 30]
+                                    },
+                                    "keep_days": {
+                                        "type": "integer",
+                                        "enum": [7, 14, 30]
+                                    },
+                                    "max_file_size": {
+                                        "type": ["integer", "null"],
+                                        "minimum": 1,
+                                        "maximum": 100000000000
+                                    },
+                                    "max_submission_size": {
+                                        "type": ["integer", "null"],
+                                        "minimum": 1
+                                    },
+                                    "file_types": {
+                                        "type": ["array", "null"],
+                                        "items": {
+                                            "type": "string",
+                                            "enum": [
+                                                "documents",
+                                                "images",
+                                                "videos"
+                                            ]
+                                        },
+                                        "uniqueItems": true
+                                    },
+                                    "extensions": {
+                                        "type": ["array", "null"],
+                                        "items": {
+                                            "type": "string",
+                                            "pattern": "^[a-z0-9]{1,16}$"
+                                        },
+                                        "maxItems": 20,
+                                        "uniqueItems": true
+                                    }
+                                },
+                                "required": [
+                                    "title",
+                                    "accept_days",
+                                    "keep_days"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": {
+                        "description": "`Drop`",
+                        "content": {
+                            "application\/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#\/components\/schemas\/Drop"
+                                        }
+                                    },
+                                    "required": ["data"]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "$ref": "#\/components\/responses\/AuthorizationException"
+                    },
+                    "401": {
+                        "$ref": "#\/components\/responses\/AuthenticationException"
+                    },
+                    "422": {
+                        "$ref": "#\/components\/responses\/ValidationException"
+                    }
+                }
+            }
+        },
+        "\/drops\/{drop}": {
+            "get": {
+                "operationId": "drops.show",
+                "summary": "Get a Drop",
+                "tags": ["Drops"],
+                "parameters": [
+                    {
+                        "name": "drop",
+                        "in": "path",
+                        "required": true,
+                        "description": "The drop ID",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "`Drop`",
+                        "content": {
+                            "application\/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#\/components\/schemas\/Drop"
+                                        }
+                                    },
+                                    "required": ["data"]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "$ref": "#\/components\/responses\/ModelNotFoundException"
+                    },
+                    "403": {
+                        "$ref": "#\/components\/responses\/AuthorizationException"
+                    },
+                    "401": {
+                        "$ref": "#\/components\/responses\/AuthenticationException"
+                    }
+                }
+            }
+        },
+        "\/drop-link": {
+            "get": {
+                "operationId": "drop-link.show",
+                "description": "Your permanent link anyone can send files to, with today's uploads and blocked senders.\n404 when it's off or receives into another organization than the token's.",
+                "summary": "Get your Drop link",
+                "tags": ["Drops"],
+                "responses": {
+                    "200": {
+                        "description": "`DropLink`",
+                        "content": {
+                            "application\/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#\/components\/schemas\/DropLink"
+                                        }
+                                    },
+                                    "required": ["data"]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "$ref": "#\/components\/responses\/NotFoundHttpException"
+                    },
+                    "401": {
+                        "$ref": "#\/components\/responses\/AuthenticationException"
+                    }
+                }
+            },
+            "post": {
+                "operationId": "drop-link.store",
+                "description": "`organization_id` must be the token's organization. Check a handle first with the handle endpoint.\n409 when you already have a Drop link.",
+                "summary": "Turn on your Drop link",
+                "tags": ["Drops"],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application\/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "handle": {
+                                        "type": "string",
+                                        "pattern": "^[a-z][a-z0-9-]{1,28}[a-z0-9]$"
+                                    },
+                                    "organization_id": {
+                                        "type": "string"
+                                    },
+                                    "title": {
+                                        "type": "string",
+                                        "maxLength": 255
+                                    },
+                                    "instructions": {
+                                        "type": ["string", "null"],
+                                        "maxLength": 2000
+                                    },
+                                    "keep_days": {
+                                        "type": "integer",
+                                        "enum": [7, 14, 30]
+                                    },
+                                    "max_file_size": {
+                                        "type": ["integer", "null"],
+                                        "minimum": 1,
+                                        "maximum": 100000000000
+                                    },
+                                    "max_submission_size": {
+                                        "type": ["integer", "null"],
+                                        "minimum": 1
+                                    },
+                                    "file_types": {
+                                        "type": ["array", "null"],
+                                        "items": {
+                                            "type": "string",
+                                            "enum": [
+                                                "documents",
+                                                "images",
+                                                "videos"
+                                            ]
+                                        },
+                                        "uniqueItems": true
+                                    },
+                                    "extensions": {
+                                        "type": ["array", "null"],
+                                        "items": {
+                                            "type": "string",
+                                            "pattern": "^[a-z0-9]{1,16}$"
+                                        },
+                                        "maxItems": 20,
+                                        "uniqueItems": true
+                                    },
+                                    "require_email_code": {
+                                        "type": "boolean"
+                                    },
+                                    "daily_limit": {
+                                        "type": "integer",
+                                        "minimum": 5,
+                                        "maximum": 100
+                                    },
+                                    "sender_daily_limit": {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 20
+                                    },
+                                    "notify_each_upload": {
+                                        "type": "boolean"
+                                    }
+                                },
+                                "required": [
+                                    "handle",
+                                    "organization_id",
+                                    "title",
+                                    "keep_days",
+                                    "require_email_code",
+                                    "daily_limit",
+                                    "sender_daily_limit",
+                                    "notify_each_upload"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": {
+                        "description": "`DropLink`",
+                        "content": {
+                            "application\/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#\/components\/schemas\/DropLink"
+                                        }
+                                    },
+                                    "required": ["data"]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "$ref": "#\/components\/responses\/AuthorizationException"
+                    },
+                    "409": {
+                        "description": "An error",
+                        "content": {
+                            "application\/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "message": {
+                                            "type": "string",
+                                            "description": "Error overview.",
+                                            "examples": [
+                                                "You already have a Drop link."
+                                            ]
+                                        }
+                                    },
+                                    "required": ["message"]
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "$ref": "#\/components\/responses\/AuthenticationException"
+                    },
+                    "422": {
+                        "$ref": "#\/components\/responses\/ValidationException"
+                    }
+                }
+            },
+            "put": {
+                "operationId": "drop-link.update",
+                "description": "Takes the same fields as turning it on. A new handle keeps the old one reserved for you for 90 days.",
+                "summary": "Update your Drop link",
+                "tags": ["Drops"],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application\/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "handle": {
+                                        "type": "string",
+                                        "pattern": "^[a-z][a-z0-9-]{1,28}[a-z0-9]$"
+                                    },
+                                    "organization_id": {
+                                        "type": "string"
+                                    },
+                                    "title": {
+                                        "type": "string",
+                                        "maxLength": 255
+                                    },
+                                    "instructions": {
+                                        "type": ["string", "null"],
+                                        "maxLength": 2000
+                                    },
+                                    "keep_days": {
+                                        "type": "integer",
+                                        "enum": [7, 14, 30]
+                                    },
+                                    "max_file_size": {
+                                        "type": ["integer", "null"],
+                                        "minimum": 1,
+                                        "maximum": 100000000000
+                                    },
+                                    "max_submission_size": {
+                                        "type": ["integer", "null"],
+                                        "minimum": 1
+                                    },
+                                    "file_types": {
+                                        "type": ["array", "null"],
+                                        "items": {
+                                            "type": "string",
+                                            "enum": [
+                                                "documents",
+                                                "images",
+                                                "videos"
+                                            ]
+                                        },
+                                        "uniqueItems": true
+                                    },
+                                    "extensions": {
+                                        "type": ["array", "null"],
+                                        "items": {
+                                            "type": "string",
+                                            "pattern": "^[a-z0-9]{1,16}$"
+                                        },
+                                        "maxItems": 20,
+                                        "uniqueItems": true
+                                    },
+                                    "require_email_code": {
+                                        "type": "boolean"
+                                    },
+                                    "daily_limit": {
+                                        "type": "integer",
+                                        "minimum": 5,
+                                        "maximum": 100
+                                    },
+                                    "sender_daily_limit": {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 20
+                                    },
+                                    "notify_each_upload": {
+                                        "type": "boolean"
+                                    }
+                                },
+                                "required": [
+                                    "handle",
+                                    "organization_id",
+                                    "title",
+                                    "keep_days",
+                                    "require_email_code",
+                                    "daily_limit",
+                                    "sender_daily_limit",
+                                    "notify_each_upload"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "`DropLink`",
+                        "content": {
+                            "application\/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#\/components\/schemas\/DropLink"
+                                        }
+                                    },
+                                    "required": ["data"]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "$ref": "#\/components\/responses\/AuthorizationException"
+                    },
+                    "404": {
+                        "$ref": "#\/components\/responses\/NotFoundHttpException"
+                    },
+                    "401": {
+                        "$ref": "#\/components\/responses\/AuthenticationException"
+                    },
+                    "422": {
+                        "$ref": "#\/components\/responses\/ValidationException"
+                    }
+                }
+            },
+            "delete": {
+                "operationId": "drop-link.destroy",
+                "description": "Files you've received stay. The handle stays reserved for you for 90 days.",
+                "summary": "Turn off your Drop link",
+                "tags": ["Drops"],
+                "responses": {
+                    "204": {
+                        "description": "No content"
+                    },
+                    "403": {
+                        "description": "An error",
+                        "content": {
+                            "application\/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "message": {
+                                            "type": "string",
+                                            "description": "Error overview.",
+                                            "examples": [""]
+                                        }
+                                    },
+                                    "required": ["message"]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "$ref": "#\/components\/responses\/NotFoundHttpException"
+                    },
+                    "401": {
+                        "$ref": "#\/components\/responses\/AuthenticationException"
+                    }
+                }
+            }
+        },
+        "\/drop-link\/handle": {
+            "get": {
+                "operationId": "drop-link.handle",
+                "description": "Whether you can use a handle for your Drop link. `current` means it's yours already.\nSuggests up to two free handles when it's taken or reserved.",
+                "summary": "Check a Drop link handle",
+                "tags": ["Drops"],
+                "parameters": [
+                    {
+                        "name": "handle",
+                        "in": "query",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "maxLength": 30
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "content": {
+                            "application\/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "status": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                        "invalid",
+                                                        "reserved",
+                                                        "taken",
+                                                        "current",
+                                                        "available"
+                                                    ]
+                                                },
+                                                "message": {
+                                                    "type": "string"
+                                                },
+                                                "suggestions": {
+                                                    "type": "array",
+                                                    "items": {
+                                                        "type": "string"
+                                                    }
+                                                }
+                                            },
+                                            "required": [
+                                                "status",
+                                                "message",
+                                                "suggestions"
+                                            ]
+                                        }
+                                    },
+                                    "required": ["data"]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "An error",
+                        "content": {
+                            "application\/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "message": {
+                                            "type": "string",
+                                            "description": "Error overview.",
+                                            "examples": [""]
+                                        }
+                                    },
+                                    "required": ["message"]
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "$ref": "#\/components\/responses\/ValidationException"
+                    },
+                    "401": {
+                        "$ref": "#\/components\/responses\/AuthenticationException"
+                    }
+                }
+            }
+        },
+        "\/drops\/{drop}\/close": {
+            "post": {
+                "operationId": "drops.close",
+                "description": "Stops accepting new uploads now. Uploads already started have a day to finish. What you already received stays.",
+                "summary": "Close a Drop",
+                "tags": ["Drops"],
+                "parameters": [
+                    {
+                        "name": "drop",
+                        "in": "path",
+                        "required": true,
+                        "description": "The drop ID",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "`Drop`",
+                        "content": {
+                            "application\/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#\/components\/schemas\/Drop"
+                                        }
+                                    },
+                                    "required": ["data"]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "$ref": "#\/components\/responses\/ModelNotFoundException"
+                    },
+                    "403": {
+                        "$ref": "#\/components\/responses\/AuthorizationException"
+                    },
+                    "401": {
+                        "$ref": "#\/components\/responses\/AuthenticationException"
+                    }
+                }
+            }
+        },
+        "\/drop-link\/pause": {
+            "post": {
+                "operationId": "drop-link.pause",
+                "description": "People who open it see that it isn't accepting files. Uploads already started can finish.",
+                "summary": "Pause your Drop link",
+                "tags": ["Drops"],
+                "responses": {
+                    "200": {
+                        "description": "`DropLink`",
+                        "content": {
+                            "application\/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#\/components\/schemas\/DropLink"
+                                        }
+                                    },
+                                    "required": ["data"]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "$ref": "#\/components\/responses\/NotFoundHttpException"
+                    },
+                    "401": {
+                        "$ref": "#\/components\/responses\/AuthenticationException"
+                    }
+                }
+            },
+            "delete": {
+                "operationId": "drop-link.resume",
+                "summary": "Resume your Drop link",
+                "tags": ["Drops"],
+                "responses": {
+                    "200": {
+                        "description": "`DropLink`",
+                        "content": {
+                            "application\/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#\/components\/schemas\/DropLink"
+                                        }
+                                    },
+                                    "required": ["data"]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "$ref": "#\/components\/responses\/NotFoundHttpException"
+                    },
+                    "401": {
+                        "$ref": "#\/components\/responses\/AuthenticationException"
+                    }
+                }
+            }
+        }
+    },
+    "components": {
+        "securitySchemes": {
+            "http": {
+                "type": "http",
+                "scheme": "bearer"
+            }
+        },
+        "schemas": {
+            "Drop": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "instructions": {
+                        "type": ["string", "null"]
+                    },
+                    "url": {
+                        "type": "string"
+                    },
+                    "open": {
+                        "type": "boolean"
+                    },
+                    "closes_at": {
+                        "type": ["string", "null"]
+                    },
+                    "closed_at": {
+                        "type": ["string", "null"]
+                    },
+                    "closed_early": {
+                        "type": "boolean"
+                    },
+                    "keep_days": {
+                        "type": "integer"
+                    },
+                    "max_file_size": {
+                        "type": ["integer", "null"]
+                    },
+                    "max_submission_size": {
+                        "type": ["integer", "null"]
+                    },
+                    "file_types": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "extensions": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "uploads_count": {
+                        "type": "integer"
+                    },
+                    "created_at": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "id",
+                    "title",
+                    "instructions",
+                    "url",
+                    "open",
+                    "closes_at",
+                    "closed_at",
+                    "closed_early",
+                    "keep_days",
+                    "max_file_size",
+                    "max_submission_size",
+                    "file_types",
+                    "extensions",
+                    "uploads_count",
+                    "created_at"
+                ],
+                "title": "Drop"
+            },
+            "DropLink": {
+                "type": "object",
+                "properties": {
+                    "handle": {
+                        "type": ["string", "null"]
+                    },
+                    "url": {
+                        "type": ["string", "null"]
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "instructions": {
+                        "type": ["string", "null"]
+                    },
+                    "organization": {
+                        "type": "object",
+                        "properties": {
+                            "id": {
+                                "type": "string"
+                            },
+                            "name": {
+                                "type": "string"
+                            }
+                        },
+                        "required": ["id", "name"]
+                    },
+                    "paused_at": {
+                        "type": ["string", "null"]
+                    },
+                    "keep_days": {
+                        "type": "integer"
+                    },
+                    "max_file_size": {
+                        "type": ["integer", "null"]
+                    },
+                    "max_submission_size": {
+                        "type": ["integer", "null"]
+                    },
+                    "file_types": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "extensions": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "require_email_code": {
+                        "type": "boolean"
+                    },
+                    "daily_limit": {
+                        "type": ["integer", "null"]
+                    },
+                    "sender_daily_limit": {
+                        "type": ["integer", "null"]
+                    },
+                    "notify_each_upload": {
+                        "type": "boolean"
+                    },
+                    "today": {
+                        "type": "integer"
+                    },
+                    "last_7_days": {
+                        "type": "object",
+                        "properties": {
+                            "count": {
+                                "type": "integer",
+                                "minimum": 0
+                            },
+                            "size": {
+                                "type": "string"
+                            }
+                        },
+                        "required": ["count", "size"]
+                    },
+                    "latest": {
+                        "type": ["object", "null"],
+                        "properties": {
+                            "id": {
+                                "type": "string"
+                            },
+                            "sender_name": {
+                                "type": ["string", "null"]
+                            },
+                            "sender_email": {
+                                "type": ["string", "null"]
+                            },
+                            "received_at": {
+                                "type": "string"
+                            }
+                        },
+                        "required": [
+                            "id",
+                            "sender_name",
+                            "sender_email",
+                            "received_at"
+                        ]
+                    },
+                    "blocked": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "id": {
+                                    "type": "string"
+                                },
+                                "email": {
+                                    "type": "string"
+                                },
+                                "created_at": {
+                                    "type": "string"
+                                }
+                            },
+                            "required": ["id", "email", "created_at"]
+                        }
+                    }
+                },
+                "required": [
+                    "handle",
+                    "url",
+                    "title",
+                    "instructions",
+                    "organization",
+                    "paused_at",
+                    "keep_days",
+                    "max_file_size",
+                    "max_submission_size",
+                    "file_types",
+                    "extensions",
+                    "require_email_code",
+                    "daily_limit",
+                    "sender_daily_limit",
+                    "notify_each_upload",
+                    "today",
+                    "last_7_days",
+                    "latest",
+                    "blocked"
+                ],
+                "title": "DropLink"
+            },
+            "ReceivedUpload": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string"
+                    },
+                    "token": {
+                        "type": ["string", "null"]
+                    },
+                    "sender_name": {
+                        "type": ["string", "null"]
+                    },
+                    "sender_email": {
+                        "type": ["string", "null"]
+                    },
+                    "can_block": {
+                        "type": "boolean"
+                    },
+                    "blocked": {
+                        "type": "boolean"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "message": {
+                        "type": ["string", "null"]
+                    },
+                    "drop": {
+                        "type": ["object", "null"],
+                        "properties": {
+                            "id": {
+                                "type": "string"
+                            },
+                            "title": {
+                                "type": "string"
+                            },
+                            "open": {
+                                "type": "boolean"
+                            },
+                            "personal": {
+                                "type": "boolean"
+                            },
+                            "closes_at": {
+                                "type": ["string", "null"]
+                            },
+                            "closed_at": {
+                                "type": ["string", "null"]
+                            },
+                            "closed_early": {
+                                "type": "boolean"
+                            }
+                        },
+                        "required": [
+                            "id",
+                            "title",
+                            "open",
+                            "personal",
+                            "closes_at",
+                            "closed_at",
+                            "closed_early"
+                        ]
+                    },
+                    "files": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#\/components\/schemas\/TransferFile"
+                        }
+                    },
+                    "files_count": {
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    "total_size": {
+                        "type": "integer"
+                    },
+                    "keep_days": {
+                        "type": "integer"
+                    },
+                    "received_at": {
+                        "type": ["string", "null"]
+                    },
+                    "expires_at": {
+                        "type": ["string", "null"]
+                    },
+                    "available": {
+                        "type": "boolean"
+                    },
+                    "gone_at": {
+                        "type": ["string", "null"]
+                    },
+                    "is_new": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "id",
+                    "token",
+                    "sender_name",
+                    "sender_email",
+                    "can_block",
+                    "blocked",
+                    "title",
+                    "message",
+                    "drop",
+                    "files",
+                    "files_count",
+                    "total_size",
+                    "keep_days",
+                    "received_at",
+                    "expires_at",
+                    "available",
+                    "gone_at",
+                    "is_new"
+                ],
+                "title": "ReceivedUpload"
+            },
+            "Transfer": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "message": {
+                        "type": ["string", "null"]
+                    },
+                    "visibility": {
+                        "type": "string"
+                    },
+                    "password_protected": {
+                        "type": "boolean"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "created_at": {
+                        "type": "string"
+                    },
+                    "expires_at": {
+                        "type": ["string", "null"]
+                    },
+                    "expires_in_days": {
+                        "type": "integer"
+                    },
+                    "first_opened_at": {
+                        "type": ["string", "null"]
+                    },
+                    "download_count": {
+                        "type": "integer"
+                    },
+                    "last_downloaded_at": {
+                        "type": ["string", "null"]
+                    },
+                    "preview_count": {
+                        "type": "integer"
+                    },
+                    "last_previewed_at": {
+                        "type": ["string", "null"]
+                    },
+                    "revoked_at": {
+                        "type": ["string", "null"]
+                    },
+                    "available": {
+                        "type": "boolean"
+                    },
+                    "expiring_soon": {
+                        "type": "boolean"
+                    },
+                    "expires_in": {
+                        "type": ["string", "null"]
+                    },
+                    "can_extend": {
+                        "type": "boolean"
+                    },
+                    "retained_until": {
+                        "type": ["string", "null"]
+                    },
+                    "total_size": {
+                        "type": "integer"
+                    },
+                    "files_count": {
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    "files": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#\/components\/schemas\/TransferFile"
+                        }
+                    },
+                    "organization": {
+                        "type": ["string", "null"]
+                    },
+                    "url": {
+                        "type": ["string", "null"]
+                    },
+                    "token": {
+                        "type": ["string", "null"]
+                    }
+                },
+                "required": [
+                    "id",
+                    "title",
+                    "message",
+                    "visibility",
+                    "password_protected",
+                    "status",
+                    "created_at",
+                    "expires_at",
+                    "expires_in_days",
+                    "first_opened_at",
+                    "download_count",
+                    "last_downloaded_at",
+                    "preview_count",
+                    "last_previewed_at",
+                    "revoked_at",
+                    "available",
+                    "expiring_soon",
+                    "expires_in",
+                    "can_extend",
+                    "retained_until",
+                    "total_size",
+                    "files_count",
+                    "files",
+                    "organization",
+                    "url",
+                    "token"
+                ],
+                "title": "Transfer"
+            },
+            "TransferFile": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string"
+                    },
+                    "original_name": {
+                        "type": "string"
+                    },
+                    "folder": {
+                        "type": ["string", "null"]
+                    },
+                    "size": {
+                        "type": "integer"
+                    },
+                    "mime_type": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "position": {
+                        "type": "integer"
+                    },
+                    "download_count": {
+                        "type": "integer"
+                    },
+                    "preview_count": {
+                        "type": "integer"
+                    },
+                    "part_size": {
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "id",
+                    "original_name",
+                    "folder",
+                    "size",
+                    "mime_type",
+                    "status",
+                    "position",
+                    "download_count",
+                    "preview_count",
+                    "part_size"
+                ],
+                "title": "TransferFile"
+            }
+        },
+        "responses": {
+            "AuthenticationException": {
+                "description": "Unauthenticated",
+                "content": {
+                    "application\/json": {
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "message": {
+                                    "type": "string",
+                                    "description": "Error overview."
+                                }
+                            },
+                            "required": ["message"]
+                        }
+                    }
+                }
+            },
+            "ValidationException": {
+                "description": "Validation error",
+                "content": {
+                    "application\/json": {
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "message": {
+                                    "type": "string",
+                                    "description": "Errors overview."
+                                },
+                                "errors": {
+                                    "type": "object",
+                                    "description": "A detailed description of each field that failed validation.",
+                                    "additionalProperties": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            },
+                            "required": ["message", "errors"]
+                        }
+                    }
+                }
+            },
+            "AuthorizationException": {
+                "description": "Authorization error",
+                "content": {
+                    "application\/json": {
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "message": {
+                                    "type": "string",
+                                    "description": "Error overview."
+                                }
+                            },
+                            "required": ["message"]
+                        }
+                    }
+                }
+            },
+            "ModelNotFoundException": {
+                "description": "Not found",
+                "content": {
+                    "application\/json": {
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "message": {
+                                    "type": "string",
+                                    "description": "Error overview."
+                                }
+                            },
+                            "required": ["message"]
+                        }
+                    }
+                }
+            },
+            "NotFoundHttpException": {
+                "description": "Not found",
+                "content": {
+                    "application\/json": {
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "message": {
+                                    "type": "string",
+                                    "description": "Error overview."
+                                }
+                            },
+                            "required": ["message"]
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
