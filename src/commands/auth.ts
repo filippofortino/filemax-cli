@@ -174,20 +174,34 @@ export class OrgSwitch extends FilemaxCommand {
     static override args = {
         organization: Args.string({ description: 'Organization name or ID' }),
     };
+    static override flags = {
+        url: Flags.string({
+            description: 'Only organizations on this server',
+        }),
+    };
 
-    async run(): Promise<{ id: string; name: string }> {
-        const { args } = await this.parse(OrgSwitch);
+    async run(): Promise<{ id: string; name: string; url: string }> {
+        const { args, flags } = await this.parse(OrgSwitch);
         const config = await readConfig();
+        const candidates = config.accounts.filter(
+            (candidate) =>
+                (!flags.url || candidate.url === normalizeUrl(flags.url)) &&
+                (!args.organization ||
+                    [
+                        candidate.organization.id,
+                        candidate.organization.name.toLowerCase(),
+                    ].includes(args.organization.toLowerCase())),
+        );
+        if (args.organization && candidates.length > 1)
+            this.error(
+                `${candidates.length} organizations match "${args.organization}", on ${candidates.map((candidate) => candidate.url).join(', ')}. Add --url, or pass the organization ID.`,
+                { exit: 2 },
+            );
         const account = args.organization
-            ? config.accounts.find((candidate) =>
-                  [
-                      candidate.organization.id,
-                      candidate.organization.name.toLowerCase(),
-                  ].includes(args.organization!.toLowerCase()),
-              )
+            ? candidates[0]
             : await this.choose(
                   'Which organization?',
-                  config.accounts.map((candidate) => ({
+                  candidates.map((candidate) => ({
                       value: candidate,
                       label: candidate.organization.name,
                       hint: `${candidate.email} · ${candidate.url}`,
@@ -202,8 +216,12 @@ export class OrgSwitch extends FilemaxCommand {
 
         config.current = accountKey(account);
         await writeConfig(config);
-        this.log(`Now using ${account.organization.name}.`);
-        return { id: account.organization.id, name: account.organization.name };
+        this.log(`Now using ${account.organization.name} on ${account.url}.`);
+        return {
+            id: account.organization.id,
+            name: account.organization.name,
+            url: account.url,
+        };
     }
 }
 

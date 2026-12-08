@@ -82,6 +82,7 @@ export async function downloadFiles(
             data.url,
             path,
             await command.storageHeaders(data.url),
+            options.out,
         );
         done.push({
             id: file.id,

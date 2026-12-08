@@ -234,6 +234,26 @@ describe('login', () => {
         expect((await filemax('org:list')).json).toEqual([]);
     });
 
+    it('refuses an organization name that matches on two servers', async () => {
+        fake = await fakeFilemax();
+        const other = await fakeFilemax();
+        await filemax('login', '--token', TOKEN, '--url', fake.url);
+        await filemax('login', '--token', TOKEN, '--url', other.url);
+        other.servers.forEach((server) => server.close());
+
+        const ambiguous = await filemax('org:switch', 'Mediamax');
+        expect(ambiguous.exitCode).toBe(2);
+        expect(ambiguous.json.error.message).toContain('--url');
+
+        const chosen = await filemax(
+            'org:switch',
+            'Mediamax',
+            '--url',
+            fake.url,
+        );
+        expect(chosen.json.url).toBe(fake.url);
+    });
+
     it('asks you to sign in first', async () => {
         const { json, exitCode } = await filemax('transfer:list');
         expect(exitCode).toBe(2);

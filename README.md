@@ -4,7 +4,7 @@ Send and receive files with [Filemax](https://filemax.dev) from the terminal: tr
 
 ## Install
 
-Needs Node.js 22 or newer:
+Needs Node.js 22.18 or newer:
 
 ```sh
 npm install -g github:filippofortino/filemax-cli

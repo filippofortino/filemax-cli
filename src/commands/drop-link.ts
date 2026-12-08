@@ -201,6 +201,10 @@ export class DropLinkUpdate extends DropLinkCommand {
         'Change your Drop link; settings you leave out stay as they are';
     static override flags = {
         handle: Flags.string({ description: 'A new handle' }),
+        'clear-limits': Flags.boolean({
+            description:
+                'Remove the size, file type and extension limits (other limit flags then set new ones)',
+        }),
         ...settingFlags,
     };
 
@@ -221,6 +225,12 @@ export class DropLinkUpdate extends DropLinkCommand {
             daily_limit: current.daily_limit ?? 20,
             sender_daily_limit: current.sender_daily_limit ?? 3,
             notify_each_upload: current.notify_each_upload,
+            ...(flags['clear-limits'] && {
+                max_file_size: null,
+                max_submission_size: null,
+                file_types: null,
+                extensions: null,
+            }),
         };
         const { data: link } = await this.call(
             (await this.api()).PUT('/drop-link', {

@@ -1,5 +1,6 @@
 import { createWriteStream } from 'node:fs';
-import { access, mkdir, rename, rm } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { access, mkdir, realpath, rename, rm } from 'node:fs/promises';
 import { dirname, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -30,11 +31,15 @@ export async function exists(path: string): Promise<boolean> {
     );
 }
 
-/** Streams a URL to disk through a `.part` file, so an interrupted download never looks finished. */
+/**
+ * Streams a URL to disk through a temporary file of its own, so an interrupted download never looks
+ * finished. `root` is the output folder: a symlinked folder inside it can't redirect the write elsewhere.
+ */
 export async function downloadTo(
     url: string,
     target: string,
     headers: Record<string, string>,
+    root: string,
 ): Promise<void> {
     const response = await fetch(url, { headers });
     if (!response.ok || !response.body) {
@@ -43,11 +48,21 @@ export async function downloadTo(
         );
     }
     await mkdir(dirname(target), { recursive: true });
-    const partial = `${target}.part`;
+    const [realRoot, realFolder] = await Promise.all([
+        realpath(root),
+        realpath(dirname(target)),
+    ]);
+    if (realFolder !== realRoot && !realFolder.startsWith(realRoot + sep)) {
+        await response.body.cancel();
+        throw new Error(
+            `Refusing to write ${target}: its folder leads outside ${root}.`,
+        );
+    }
+    const partial = `${target}.${randomUUID()}.part`;
     try {
         await pipeline(
             Readable.fromWeb(response.body as WebReadableStream),
-            createWriteStream(partial),
+            createWriteStream(partial, { flags: 'wx' }),
         );
         await rename(partial, target);
     } catch (error) {

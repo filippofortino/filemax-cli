@@ -1,11 +1,13 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { shellQuote } from '../src/commands/send.js';
 import { describeError } from '../src/core/command.js';
-import { targetPath } from '../src/core/download.js';
+import { assertSecureUrl } from '../src/core/config.js';
+import { downloadTo, targetPath } from '../src/core/download.js';
 import { formatBytes, parseBytes } from '../src/core/format.js';
 import { collectFiles, partCount } from '../src/core/upload.js';
-import { tempDir } from './helpers.js';
+import { serve, tempDir } from './helpers.js';
 
 describe('sizes', () => {
     it('formats like the web app', () => {
@@ -85,5 +87,42 @@ describe('describeError', () => {
         expect(
             describeError(403, { message: 'Invalid ability provided.' }),
         ).toContain('Full access');
+    });
+});
+
+describe('assertSecureUrl', () => {
+    it('allows HTTPS anywhere and HTTP only on this machine', () => {
+        expect(() =>
+            assertSecureUrl('https://staging.filemax.dev'),
+        ).not.toThrow();
+        expect(() => assertSecureUrl('http://127.0.0.1:8000')).not.toThrow();
+        expect(() => assertSecureUrl('http://localhost')).not.toThrow();
+        expect(() => assertSecureUrl('http://files.example.com')).toThrow(
+            'https://',
+        );
+    });
+});
+
+describe('shellQuote', () => {
+    it('quotes only paths a shell would split', () => {
+        expect(shellQuote('photos/day1')).toBe('photos/day1');
+        expect(shellQuote('My Report.pdf')).toBe("'My Report.pdf'");
+        expect(shellQuote("Anna's.pdf")).toBe("'Anna'\\''s.pdf'");
+    });
+});
+
+describe('downloadTo', () => {
+    it('refuses to write through a symlinked folder', async () => {
+        const out = await tempDir();
+        const elsewhere = await tempDir();
+        await symlink(elsewhere, join(out, 'photos'));
+        const { url, server } = await serve(() => 'bytes');
+        try {
+            await expect(
+                downloadTo(url, join(out, 'photos', 'new.txt'), {}, out),
+            ).rejects.toThrow('leads outside');
+        } finally {
+            server.close();
+        }
     });
 });

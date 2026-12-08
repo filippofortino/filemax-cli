@@ -134,7 +134,7 @@ export class Send extends FilemaxCommand {
         } catch (error) {
             bar?.error('Upload stopped');
             this.logToStderr(
-                `Nothing is lost: run \`filemax send --resume ${draft.id} ${paths.join(' ')}\` to finish it.`,
+                `Nothing is lost: run \`filemax send --resume ${draft.id} ${paths.map(shellQuote).join(' ')}\` to finish it.`,
             );
             throw error;
         }
@@ -262,3 +262,7 @@ export class Send extends FilemaxCommand {
         );
     }
 }
+
+/** Quotes a path for a POSIX shell, leaving plain ones as they are. */
+export const shellQuote = (path: string): string =>
+    /^[\w@%+=:,./-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`;

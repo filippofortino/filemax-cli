@@ -3,6 +3,7 @@ import { Command, Flags } from '@oclif/core';
 import createClient, { type Client } from 'openapi-fetch';
 import type { paths } from '../api/schema.js';
 import {
+    assertSecureUrl,
     type Account,
     currentAccount,
     DEFAULT_URL,
@@ -159,6 +160,7 @@ export abstract class FilemaxCommand extends Command {
 }
 
 export function apiClient(url: string, token: string): Api {
+    assertSecureUrl(url);
     return createClient<paths>({
         baseUrl: `${normalizeUrl(url)}/api/v1`,
         headers: {
