@@ -151,7 +151,7 @@ export class Send extends FilemaxCommand {
             bar?.error('Upload stopped');
             // console.error, not logToStderr: recovery hints must reach stderr in JSON mode too.
             console.error(
-                `Nothing is lost: run \`filemax send --resume ${draft.id} -- ${paths.map(shellQuote).join(' ')}\` to finish it.`,
+                `Nothing is lost: run \`filemax send --resume ${draft.id} ${(flags.to ?? []).map((email) => `--to ${shellQuote(email)} `).join('')}-- ${paths.map(shellQuote).join(' ')}\` to finish it.`,
             );
             throw error;
         }
