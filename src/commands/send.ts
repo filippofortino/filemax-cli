@@ -130,6 +130,7 @@ export class Send extends FilemaxCommand {
             `Uploading ${local.length} ${local.length === 1 ? 'file' : 'files'} (${formatBytes(total)})`,
         );
 
+        let transfer: Transfer;
         try {
             await eachLimit(pairs, FILES_AT_ONCE, async ([file, remote]) =>
                 this.upload(
@@ -140,6 +141,12 @@ export class Send extends FilemaxCommand {
                     (bytes) => bar?.advance(bytes),
                 ),
             );
+            // Inside the try: if finalizing fails, resuming finalizes the same draft instead of starting over.
+            ({ data: transfer } = await this.call(
+                api.POST('/transfers/{transfer}/finalize', {
+                    params: { path: { transfer: draft.id } },
+                }),
+            ));
         } catch (error) {
             bar?.error('Upload stopped');
             // console.error, not logToStderr: recovery hints must reach stderr in JSON mode too.
@@ -149,11 +156,6 @@ export class Send extends FilemaxCommand {
             throw error;
         }
 
-        const { data: transfer } = await this.call(
-            api.POST('/transfers/{transfer}/finalize', {
-                params: { path: { transfer: draft.id } },
-            }),
-        );
         bar?.stop(`Uploaded ${formatBytes(total)}`);
 
         if (flags.to?.length) {
