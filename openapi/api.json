@@ -65,10 +65,29 @@
                                                     "type": "string"
                                                 },
                                                 "organization": {
-                                                    "type": "string"
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "id": {
+                                                            "type": "string"
+                                                        },
+                                                        "name": {
+                                                            "type": "string"
+                                                        },
+                                                        "personal": {
+                                                            "type": "boolean"
+                                                        }
+                                                    },
+                                                    "required": [
+                                                        "id",
+                                                        "name",
+                                                        "personal"
+                                                    ]
                                                 },
                                                 "abilities": {
-                                                    "type": "string"
+                                                    "type": "array",
+                                                    "items": {
+                                                        "type": "string"
+                                                    }
                                                 },
                                                 "token_expires_at": {
                                                     "type": ["string", "null"]
@@ -1363,11 +1382,11 @@
                                     },
                                     "accept_days": {
                                         "type": "integer",
-                                        "enum": ["1", "7", "14", "30"]
+                                        "enum": [1, 7, 14, 30]
                                     },
                                     "keep_days": {
                                         "type": "integer",
-                                        "enum": ["7", "14", "30"]
+                                        "enum": [7, 14, 30]
                                     },
                                     "max_file_size": {
                                         "type": ["integer", "null"],
@@ -1507,6 +1526,9 @@
                             }
                         }
                     },
+                    "404": {
+                        "$ref": "#\/components\/responses\/NotFoundHttpException"
+                    },
                     "401": {
                         "$ref": "#\/components\/responses\/AuthenticationException"
                     }
@@ -1541,7 +1563,7 @@
                                     },
                                     "keep_days": {
                                         "type": "integer",
-                                        "enum": ["7", "14", "30"]
+                                        "enum": [7, 14, 30]
                                     },
                                     "max_file_size": {
                                         "type": ["integer", "null"],
@@ -1681,7 +1703,7 @@
                                     },
                                     "keep_days": {
                                         "type": "integer",
-                                        "enum": ["7", "14", "30"]
+                                        "enum": [7, 14, 30]
                                     },
                                     "max_file_size": {
                                         "type": ["integer", "null"],
@@ -1764,6 +1786,9 @@
                     "403": {
                         "$ref": "#\/components\/responses\/AuthorizationException"
                     },
+                    "404": {
+                        "$ref": "#\/components\/responses\/NotFoundHttpException"
+                    },
                     "401": {
                         "$ref": "#\/components\/responses\/AuthenticationException"
                     },
@@ -1798,6 +1823,9 @@
                                 }
                             }
                         }
+                    },
+                    "404": {
+                        "$ref": "#\/components\/responses\/NotFoundHttpException"
                     },
                     "401": {
                         "$ref": "#\/components\/responses\/AuthenticationException"
@@ -1962,6 +1990,9 @@
                             }
                         }
                     },
+                    "404": {
+                        "$ref": "#\/components\/responses\/NotFoundHttpException"
+                    },
                     "401": {
                         "$ref": "#\/components\/responses\/AuthenticationException"
                     }
@@ -1987,6 +2018,9 @@
                                 }
                             }
                         }
+                    },
+                    "404": {
+                        "$ref": "#\/components\/responses\/NotFoundHttpException"
                     },
                     "401": {
                         "$ref": "#\/components\/responses\/AuthenticationException"
@@ -2565,6 +2599,23 @@
                 }
             },
             "ModelNotFoundException": {
+                "description": "Not found",
+                "content": {
+                    "application\/json": {
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "message": {
+                                    "type": "string",
+                                    "description": "Error overview."
+                                }
+                            },
+                            "required": ["message"]
+                        }
+                    }
+                }
+            },
+            "NotFoundHttpException": {
                 "description": "Not found",
                 "content": {
                     "application\/json": {

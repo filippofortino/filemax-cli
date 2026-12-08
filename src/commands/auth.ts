@@ -7,16 +7,11 @@ import {
     readConfig,
     writeConfig,
 } from '../core/config.js';
+import type { paths } from '../api/schema.js';
 import { apiClient, describeError, FilemaxCommand } from '../core/command.js';
 
-type User = {
-    id: number | string;
-    name: string;
-    email: string;
-    organization: Account['organization'];
-    abilities: string[];
-    token_expires_at: string | null;
-};
+type User =
+    paths['/user']['get']['responses'][200]['content']['application/json']['data'];
 
 export class Login extends FilemaxCommand {
     static override description =
@@ -56,7 +51,7 @@ export class Login extends FilemaxCommand {
         );
         if (!response.ok || !data)
             this.error(describeError(response.status, error), { exit: 1 });
-        const user = data.data as unknown as User;
+        const user = data.data;
 
         const account: Account = {
             url,
@@ -121,7 +116,7 @@ export class Whoami extends FilemaxCommand {
     async run(): Promise<User> {
         await this.parse(Whoami);
         const { data } = await this.call((await this.api()).GET('/user'));
-        const user = data as unknown as User;
+        const user = data;
         this.log(`${user.name} <${user.email}>`);
         this.log(
             `Organization: ${user.organization.name}${user.organization.personal ? ' (personal)' : ''}`,

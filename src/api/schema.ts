@@ -600,6 +600,18 @@ export interface components {
                 };
             };
         };
+        /** @description Not found */
+        NotFoundHttpException: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                'application/json': {
+                    /** @description Error overview. */
+                    message: string;
+                };
+            };
+        };
     };
     parameters: never;
     requestBodies: never;
@@ -627,8 +639,12 @@ export interface operations {
                             id: string;
                             name: string;
                             email: string;
-                            organization: string;
-                            abilities: string;
+                            organization: {
+                                id: string;
+                                name: string;
+                                personal: boolean;
+                            };
+                            abilities: string[];
                             token_expires_at: string | null;
                         };
                     };
@@ -1303,6 +1319,7 @@ export interface operations {
                 };
             };
             401: components['responses']['AuthenticationException'];
+            404: components['responses']['NotFoundHttpException'];
         };
     };
     'drop-link.update': {
@@ -1346,6 +1363,7 @@ export interface operations {
             };
             401: components['responses']['AuthenticationException'];
             403: components['responses']['AuthorizationException'];
+            404: components['responses']['NotFoundHttpException'];
             422: components['responses']['ValidationException'];
         };
     };
@@ -1440,6 +1458,7 @@ export interface operations {
                     };
                 };
             };
+            404: components['responses']['NotFoundHttpException'];
         };
     };
     'drop-link.handle': {
@@ -1541,6 +1560,7 @@ export interface operations {
                 };
             };
             401: components['responses']['AuthenticationException'];
+            404: components['responses']['NotFoundHttpException'];
         };
     };
     'drop-link.resume': {
@@ -1564,6 +1584,7 @@ export interface operations {
                 };
             };
             401: components['responses']['AuthenticationException'];
+            404: components['responses']['NotFoundHttpException'];
         };
     };
 }

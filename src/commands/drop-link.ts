@@ -165,12 +165,8 @@ export class DropLinkCreate extends DropLinkCommand {
             );
         }
 
-        // The spec types /user loosely (organization as a string), so read it as the API sends it.
-        const user = (await this.call(api.GET('/user'))).data as unknown as {
-            name: string;
-            organization: { id: string };
-        };
-        const firstName = String(user.name).trim().split(' ')[0];
+        const user = (await this.call(api.GET('/user'))).data;
+        const firstName = user.name.trim().split(' ')[0];
         // The web form's defaults.
         const defaults: DropLinkRequest = {
             handle,
