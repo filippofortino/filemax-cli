@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { shellQuote } from '../src/commands/send.js';
 import { describeError } from '../src/core/command.js';
 import { assertSecureUrl } from '../src/core/config.js';
-import { downloadTo, targetPath } from '../src/core/download.js';
+import { downloadTo, exists, targetPath } from '../src/core/download.js';
 import { formatBytes, parseBytes } from '../src/core/format.js';
 import { collectFiles, partCount } from '../src/core/upload.js';
 import { serve, tempDir } from './helpers.js';
@@ -121,6 +121,10 @@ describe('downloadTo', () => {
             await expect(
                 downloadTo(url, join(out, 'photos', 'new.txt'), {}, out),
             ).rejects.toThrow('leads outside');
+            await expect(
+                downloadTo(url, join(out, 'photos', 'sub', 'new.txt'), {}, out),
+            ).rejects.toThrow('leads outside');
+            expect(await exists(join(elsewhere, 'sub'))).toBe(false);
         } finally {
             server.close();
         }

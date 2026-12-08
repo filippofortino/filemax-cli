@@ -1,6 +1,6 @@
 import { createWriteStream } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { access, mkdir, realpath, rename, rm } from 'node:fs/promises';
+import { access, mkdir, open, realpath, rename, rm } from 'node:fs/promises';
 import { dirname, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -47,22 +47,32 @@ export async function downloadTo(
             `Download failed with ${response.status} for ${target}.`,
         );
     }
-    await mkdir(dirname(target), { recursive: true });
-    const [realRoot, realFolder] = await Promise.all([
-        realpath(root),
-        realpath(dirname(target)),
-    ]);
-    if (realFolder !== realRoot && !realFolder.startsWith(realRoot + sep)) {
-        await response.body.cancel();
-        throw new Error(
-            `Refusing to write ${target}: its folder leads outside ${root}.`,
-        );
+    await mkdir(root, { recursive: true });
+    const realRoot = await realpath(root);
+    const assertInside = async (folder: string): Promise<void> => {
+        const real = await realpath(folder);
+        if (real !== realRoot && !real.startsWith(realRoot + sep)) {
+            await response.body?.cancel();
+            throw new Error(
+                `Refusing to write ${target}: its folder leads outside ${root}.`,
+            );
+        }
+    };
+    // Check the deepest folder that exists before creating any, so a symlink can't make mkdir write elsewhere.
+    let existing = dirname(target);
+    while (!(await exists(existing))) {
+        existing = dirname(existing);
     }
+    await assertInside(existing);
+    await mkdir(dirname(target), { recursive: true });
+    await assertInside(dirname(target));
     const partial = `${target}.${randomUUID()}.part`;
+    // Opened before the try: if it already exists, it isn't ours to remove.
+    const file = await open(partial, 'wx');
     try {
         await pipeline(
             Readable.fromWeb(response.body as WebReadableStream),
-            createWriteStream(partial, { flags: 'wx' }),
+            file.createWriteStream(),
         );
         await rename(partial, target);
     } catch (error) {
