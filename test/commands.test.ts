@@ -3,6 +3,7 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { accountKey, readConfig, writeConfig } from '../src/core/config.js';
 import { secretKeys } from '../src/core/secret.js';
 import { filemax, serve, tempDir } from './helpers.js';
 
@@ -32,6 +33,7 @@ async function fakeFilemax(options: { failPartOnce?: number } = {}) {
     const revoked: string[] = [];
     const exchanges: Array<{ code: string; code_verifier: string }> = [];
     const secrets = new Map<string, Record<string, unknown>>();
+    const hooks: { onRevoke?: () => Promise<void> } = {};
     let failures = options.failPartOnce === undefined ? 0 : 1;
     let nextId = 1;
 
@@ -72,7 +74,7 @@ async function fakeFilemax(options: { failPartOnce?: number } = {}) {
             );
     });
 
-    const api = await serve((request, response) => {
+    const api = await serve(async (request, response) => {
         if (request.method === 'POST' && request.url === '/api/v1/cli/token') {
             const exchange = JSON.parse(request.body.toString());
             exchanges.push(exchange);
@@ -159,6 +161,7 @@ async function fakeFilemax(options: { failPartOnce?: number } = {}) {
             case 'DELETE /user/token':
                 validTokens.delete(bearer);
                 revoked.push(bearer);
+                await hooks.onRevoke?.();
                 return;
             case 'POST /secrets': {
                 const secret = {
@@ -261,6 +264,7 @@ async function fakeFilemax(options: { failPartOnce?: number } = {}) {
         revoked,
         exchanges,
         secrets,
+        hooks,
         servers: [api.server, storage.server] as Server[],
     };
 }
@@ -431,6 +435,23 @@ describe('login', () => {
         expect(json).toEqual({ removed: 2, not_revoked: [] });
         expect(fake.revoked.sort()).toEqual([PERSONAL_TOKEN, TOKEN].sort());
         expect((await filemax('org:list')).json).toEqual([]);
+    });
+
+    it('keeps a token another sign-in saved while logout revoked the old one', async () => {
+        fake = await fakeFilemax();
+        await filemax('login', '--token', TOKEN, '--url', fake.url);
+        fake.hooks.onRevoke = async () => {
+            const config = await readConfig();
+            config.accounts[0]!.token = 'fmx_newer';
+            await writeConfig(config);
+        };
+
+        await filemax('logout');
+        const config = await readConfig();
+        expect(config.accounts.map((account) => account.token)).toEqual([
+            'fmx_newer',
+        ]);
+        expect(config.current).toBe(accountKey(config.accounts[0]!));
     });
 
     it('still forgets a token it could not revoke, and says so', async () => {

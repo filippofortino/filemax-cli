@@ -207,16 +207,17 @@ export class Logout extends FilemaxCommand {
             }
         }
 
-        // Re-read: another filemax may have saved an account while the revokes ran.
-        const leftKeys = new Set(leaving.map(accountKey));
+        // Re-read: another filemax may have saved an account, or a new token for one, while the revokes ran.
+        const revokedTokens = new Set(leaving.map((account) => account.token));
         const latest = await readConfig();
         config.accounts = latest.accounts.filter(
-            (account) => !leftKeys.has(accountKey(account)),
+            (account) => !revokedTokens.has(account.token),
         );
-        config.current =
-            latest.current && !leftKeys.has(latest.current)
-                ? latest.current
-                : config.accounts[0] && accountKey(config.accounts[0]);
+        config.current = config.accounts.some(
+            (account) => accountKey(account) === latest.current,
+        )
+            ? latest.current
+            : config.accounts[0] && accountKey(config.accounts[0]);
         await writeConfig(config);
 
         const now = currentAccount(config);
