@@ -16,6 +16,7 @@ import {
     ReceivedList,
     ReceivedShow,
 } from './commands/received.js';
+import { SecretCreate, SecretList, SecretRevoke } from './commands/secret.js';
 import { Send } from './commands/send.js';
 import {
     TransferDelete,
@@ -55,4 +56,7 @@ export const COMMANDS = {
     'drop-link:resume': DropLinkResume,
     'drop-link:delete': DropLinkDelete,
     'drop-link:unblock': DropLinkUnblock,
+    'secret:create': SecretCreate,
+    'secret:list': SecretList,
+    'secret:revoke': SecretRevoke,
 };

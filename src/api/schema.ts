@@ -416,6 +416,97 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    '/secrets': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Secrets
+         * @description Your Secrets in the token's organization, newest first. `soon` lists the ones still open that expire within 24 hours.
+         */
+        get: operations['secrets.index'];
+        put?: never;
+        /**
+         * Create a Secret
+         * @description Encrypt the text yourself: Filemax never sees it or its key. Pick a key of 20 Crockford base32 characters, then derive
+         *     two values from it with HKDF-SHA256 and an empty salt: an AES-256-GCM key (info `filemax-secret-encryption`) and
+         *     32 verifier bytes (info `filemax-secret-verifier`). Pad the UTF-8 text with 0x80 then zeros to a multiple of 256 bytes,
+         *     encrypt it with a random 12-byte IV, and send base64 of IV + ciphertext as `payload` and the base64url verifier as
+         *     `verifier`. Share `url` followed by `#` and the key.
+         */
+        post: operations['secrets.store'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/secrets/{secret}': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a Secret */
+        get: operations['secrets.show'];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a Secret
+         * @description Its link stops working and Filemax drops the ciphertext. Deleting one that can no longer be opened changes nothing.
+         */
+        delete: operations['secrets.destroy'];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/cli/token': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Swap a sign-in code for tokens
+         * @description The last step of a browser sign-in. Open `/cli/authorize` with `challenge` (base64url SHA-256 of a random verifier),
+         *     `port`, `state` and `name`; once the user approves, Filemax sends `code` and `state` to `http://127.0.0.1:{port}/callback`.
+         *     Post the code with its verifier within 5 minutes to get one token per organization the user chose. Each code works once.
+         */
+        post: operations['cli.token'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/user/token': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke the current token
+         * @description The token stops working at once: a CLI's "logout". Read-only tokens can revoke themselves too.
+         */
+        delete: operations['user.token.destroy'];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -504,6 +595,27 @@ export interface components {
             gone_at: string | null;
             is_new: boolean;
         };
+        /** Secret */
+        Secret: {
+            id: string;
+            title: string;
+            labelled: boolean;
+            created_at: string;
+            expires_at: string;
+            max_views: number;
+            view_count: number;
+            last_opened_at: string | null;
+            wrong_key_count: number;
+            last_wrong_key_at: string | null;
+            revoked_at: string | null;
+            available: boolean;
+            expiring_soon: boolean;
+            expires_in: string | null;
+            /** @enum {string|null} */
+            reason: 'deleted' | 'opened' | 'expired' | null;
+            /** @description Only when just created: share it with "#" and the key appended. */
+            url?: string;
+        };
         /** Transfer */
         Transfer: {
             id: string;
@@ -548,18 +660,6 @@ export interface components {
         };
     };
     responses: {
-        /** @description Unauthenticated */
-        AuthenticationException: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                'application/json': {
-                    /** @description Error overview. */
-                    message: string;
-                };
-            };
-        };
         /** @description Validation error */
         ValidationException: {
             headers: {
@@ -573,6 +673,18 @@ export interface components {
                     errors: {
                         [key: string]: string[];
                     };
+                };
+            };
+        };
+        /** @description Unauthenticated */
+        AuthenticationException: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                'application/json': {
+                    /** @description Error overview. */
+                    message: string;
                 };
             };
         };
@@ -1585,6 +1697,244 @@ export interface operations {
             };
             401: components['responses']['AuthenticationException'];
             404: components['responses']['NotFoundHttpException'];
+        };
+    };
+    'secrets.index': {
+        parameters: {
+            query?: {
+                status?: 'all' | 'active' | 'soon' | 'expired' | null;
+                search?: string | null;
+                page?: number | null;
+                per_page?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated set of `Secret` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': {
+                        data: components['schemas']['Secret'][];
+                        links: {
+                            first: string | null;
+                            last: string | null;
+                            prev: string | null;
+                            next: string | null;
+                        };
+                        meta: {
+                            current_page: number;
+                            from: number | null;
+                            last_page: number;
+                            /** @description Generated paginator links. */
+                            links: {
+                                url: string | null;
+                                label: string;
+                                active: boolean;
+                            }[];
+                            /** @description Base path for paginator generated URLs. */
+                            path: string | null;
+                            /** @description Number of items shown per page. */
+                            per_page: number;
+                            /** @description Number of the last item in the slice. */
+                            to: number | null;
+                            /** @description Total number of items being paginated. */
+                            total: number;
+                        };
+                    };
+                };
+            };
+            401: components['responses']['AuthenticationException'];
+            403: components['responses']['AuthorizationException'];
+            422: components['responses']['ValidationException'];
+        };
+    };
+    'secrets.store': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': {
+                    label?: string | null;
+                    /** @description Base64 of IV + AES-GCM ciphertext for up to 10,000 characters of UTF-8 text. */
+                    payload: string;
+                    verifier: string;
+                    /** @enum {integer} */
+                    max_views: 1 | 5;
+                    /** @enum {integer} */
+                    expires_in_hours: 1 | 24 | 168;
+                };
+            };
+        };
+        responses: {
+            /** @description `Secret` */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': {
+                        data: components['schemas']['Secret'];
+                    };
+                };
+            };
+            401: components['responses']['AuthenticationException'];
+            403: components['responses']['AuthorizationException'];
+            422: components['responses']['ValidationException'];
+        };
+    };
+    'secrets.show': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The secret ID */
+                secret: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description `Secret` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': {
+                        data: components['schemas']['Secret'];
+                    };
+                };
+            };
+            401: components['responses']['AuthenticationException'];
+            403: components['responses']['AuthorizationException'];
+            404: components['responses']['ModelNotFoundException'];
+        };
+    };
+    'secrets.destroy': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The secret ID */
+                secret: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components['responses']['AuthenticationException'];
+            403: components['responses']['AuthorizationException'];
+            404: components['responses']['ModelNotFoundException'];
+        };
+    };
+    'cli.token': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': {
+                    /** @description The one-time code Filemax sent to the CLI's callback. */
+                    code: string;
+                    /** @description The PKCE verifier whose S256 challenge the sign-in link carried (RFC 7636). */
+                    code_verifier: string;
+                };
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': {
+                        data: {
+                            user: {
+                                id: string;
+                                name: string;
+                                email: string;
+                            };
+                            tokens: {
+                                token: string;
+                                organization: {
+                                    id: string;
+                                    name: string;
+                                    personal: boolean;
+                                };
+                                abilities: string[];
+                                expires_at: string | null;
+                            }[];
+                        };
+                    };
+                };
+            };
+            /** @description An error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': {
+                        /**
+                         * @description Error overview.
+                         * @example This sign-in code is invalid or has expired. Run “filemax login” again.
+                         */
+                        message: string;
+                    };
+                };
+            };
+            422: components['responses']['ValidationException'];
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': {
+                        /** @description Error overview. */
+                        message: string;
+                    };
+                };
+            };
+        };
+    };
+    'user.token.destroy': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components['responses']['AuthenticationException'];
         };
     };
 }

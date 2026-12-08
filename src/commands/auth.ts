@@ -1,21 +1,40 @@
 import { Args, Flags } from '@oclif/core';
+import type { paths } from '../api/schema.js';
+import { openBrowser, startBrowserSignIn } from '../core/browser-login.js';
+import {
+    apiClient,
+    describeError,
+    FilemaxCommand,
+    readStdin,
+} from '../core/command.js';
 import {
     type Account,
     accountKey,
+    assertSecureUrl,
+    currentAccount,
     DEFAULT_URL,
     normalizeUrl,
     readConfig,
     writeConfig,
 } from '../core/config.js';
-import type { paths } from '../api/schema.js';
-import { apiClient, describeError, FilemaxCommand } from '../core/command.js';
 
 type User =
     paths['/user']['get']['responses'][200]['content']['application/json']['data'];
 
+type SignedIn = {
+    name: string;
+    email: string;
+    organizations: Array<
+        Account['organization'] & {
+            abilities: string[];
+            token_expires_at: string | null;
+        }
+    >;
+};
+
 export class Login extends FilemaxCommand {
     static override description =
-        'Sign in with an API token from Settings › API tokens';
+        'Sign in: in your browser from a terminal, or with an API token from Settings › API tokens';
     static override examples = [
         '<%= config.bin %> login',
         'echo $TOKEN | <%= config.bin %> login --url https://filemax.test',
@@ -23,8 +42,12 @@ export class Login extends FilemaxCommand {
 
     static override flags = {
         token: Flags.string({
+            description: 'Sign in with this token. Or pipe it on stdin.',
+            exclusive: ['browser'],
+        }),
+        browser: Flags.boolean({
             description:
-                'The token. Leave it out to paste it, or pipe it on stdin.',
+                'Sign in in your browser, for one or more organizations (the default in a terminal)',
         }),
         url: Flags.string({
             description: 'The Filemax server',
@@ -32,80 +55,162 @@ export class Login extends FilemaxCommand {
         }),
     };
 
-    async run(): Promise<Omit<User, 'id'>> {
+    async run(): Promise<SignedIn> {
         const { flags } = await this.parse(Login);
         const url = normalizeUrl(flags.url);
-        const token =
-            flags.token ??
-            (process.stdin.isTTY
-                ? await this.ask(
-                      `Paste a token from ${url}/account/settings/tokens`,
-                      '--token',
-                      { secret: true },
-                  )
-                : await readStdin());
-        if (!token) this.error('Missing --token.', { exit: 2 });
+        assertSecureUrl(url);
+        const signedIn =
+            flags.browser || (!flags.token && process.stdin.isTTY)
+                ? await this.signInWithBrowser(url)
+                : await this.signInWithToken(
+                      url,
+                      flags.token ?? (await readStdin()).trim(),
+                  );
 
+        for (const organization of signedIn.organizations) {
+            this.log(
+                `Signed in as ${signedIn.email} in ${organization.name}${organization.abilities.includes('write') ? '' : ' (read only)'}.`,
+            );
+        }
+        if (signedIn.organizations.length > 1) {
+            const current = currentAccount(await readConfig());
+            this.log(
+                `Using ${current?.organization.name}: switch with \`filemax org:switch\`.`,
+            );
+        }
+        return signedIn;
+    }
+
+    private async signInWithToken(
+        url: string,
+        token: string,
+    ): Promise<SignedIn> {
+        if (!token) this.error('Missing --token.', { exit: 2 });
         const { data, error, response } = await apiClient(url, token).GET(
             '/user',
         );
         if (!response.ok || !data)
             this.error(describeError(response.status, error), { exit: 1 });
-        const user = data.data;
+        const { name, email, organization, abilities, token_expires_at } =
+            data.data;
 
-        const account: Account = {
-            url,
-            token,
-            email: user.email,
-            organization: user.organization,
+        await remember([{ url, token, email, organization }]);
+        return {
+            name,
+            email,
+            organizations: [{ ...organization, abilities, token_expires_at }],
         };
-        const config = await readConfig();
-        config.accounts = [
-            ...config.accounts.filter(
-                (existing) => accountKey(existing) !== accountKey(account),
-            ),
-            account,
-        ];
-        config.current = accountKey(account);
-        await writeConfig(config);
-
-        this.log(
-            `Signed in as ${user.email} in ${user.organization.name}${user.abilities.includes('write') ? '' : ' (read only)'}.`,
-        );
-        const { id: _id, ...rest } = user;
-        return rest;
     }
+
+    private async signInWithBrowser(url: string): Promise<SignedIn> {
+        const { link, verifier, code } = await startBrowserSignIn(url);
+        // On stderr, so it shows with --json too.
+        console.error(
+            `Opening your browser to sign in. If it doesn't open, visit:\n${link}`,
+        );
+        openBrowser(link);
+
+        let received: string;
+        try {
+            received = await code;
+        } catch (error) {
+            this.error((error as Error).message, { exit: 1 });
+        }
+        const { data } = await this.call(
+            apiClient(url).POST('/cli/token', {
+                body: { code: received, code_verifier: verifier },
+            }),
+        );
+        const { user, tokens } = data;
+        if (tokens.length === 0)
+            this.error(
+                'You no longer belong to the organizations you chose. Run `filemax login` again.',
+                { exit: 1 },
+            );
+
+        await remember(
+            tokens.map(({ token, organization }) => ({
+                url,
+                token,
+                email: user.email,
+                organization,
+            })),
+        );
+        return {
+            name: user.name,
+            email: user.email,
+            organizations: tokens.map(
+                ({ organization, abilities, expires_at }) => ({
+                    ...organization,
+                    abilities,
+                    token_expires_at: expires_at,
+                }),
+            ),
+        };
+    }
+}
+
+/** Stores the accounts, replacing older tokens for the same organizations, and uses a shared one before Personal. */
+async function remember(accounts: Account[]): Promise<void> {
+    const keys = new Set(accounts.map(accountKey));
+    const config = await readConfig();
+    config.accounts = [
+        ...config.accounts.filter(
+            (existing) => !keys.has(accountKey(existing)),
+        ),
+        ...accounts,
+    ];
+    config.current = accountKey(
+        accounts.find((account) => !account.organization.personal) ??
+            accounts[0]!,
+    );
+    await writeConfig(config);
 }
 
 export class Logout extends FilemaxCommand {
     static override description =
-        'Forget the token of the current organization (it stays valid until you revoke it on the web)';
+        'Revoke and forget the token of the current organization';
 
     static override flags = {
-        all: Flags.boolean({ description: 'Forget every stored token' }),
+        all: Flags.boolean({ description: 'Revoke and forget every token' }),
     };
 
-    async run(): Promise<{ removed: number }> {
+    async run(): Promise<{ removed: number; not_revoked: string[] }> {
         const { flags } = await this.parse(Logout);
         const config = await readConfig();
-        const before = config.accounts.length;
-        config.accounts = flags.all
-            ? []
-            : config.accounts.filter(
-                  (account) => accountKey(account) !== config.current,
-              );
+        const leaving = config.accounts.filter(
+            (account) => flags.all || accountKey(account) === config.current,
+        );
+
+        const notRevoked: string[] = [];
+        for (const account of leaving) {
+            // 401: the token already stopped working, which is the point.
+            const status = await apiClient(account.url, account.token)
+                .DELETE('/user/token')
+                .then(({ response }) => response.status)
+                .catch(() => 0);
+            if (status !== 204 && status !== 401) {
+                notRevoked.push(account.organization.name);
+                console.error(
+                    `Could not revoke the token for ${account.organization.name}. Revoke it at ${account.url}/account/settings/tokens.`,
+                );
+            }
+        }
+
+        config.accounts = config.accounts.filter(
+            (account) => !leaving.includes(account),
+        );
         config.current = config.accounts[0]
             ? accountKey(config.accounts[0])
             : undefined;
         await writeConfig(config);
 
-        const removed = before - config.accounts.length;
         this.log(
-            removed === 0
+            leaving.length === 0
                 ? 'You were not signed in.'
                 : `Signed out${config.accounts[0] ? `. Now using ${config.accounts[0].organization.name}` : ''}.`,
         );
-        return { removed };
+        return { removed: leaving.length, not_revoked: notRevoked };
     }
 }
 
@@ -218,10 +323,4 @@ export class OrgSwitch extends FilemaxCommand {
             url: account.url,
         };
     }
-}
-
-async function readStdin(): Promise<string> {
-    let input = '';
-    for await (const chunk of process.stdin) input += chunk;
-    return input.trim();
 }

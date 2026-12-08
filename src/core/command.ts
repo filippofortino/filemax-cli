@@ -159,12 +159,13 @@ export abstract class FilemaxCommand extends Command {
     }
 }
 
-export function apiClient(url: string, token: string): Api {
+/** A client for the API; without a token, for the calls that sign in. */
+export function apiClient(url: string, token?: string): Api {
     assertSecureUrl(url);
     return createClient<paths>({
         baseUrl: `${normalizeUrl(url)}/api/v1`,
         headers: {
-            Authorization: `Bearer ${token}`,
+            ...(token && { Authorization: `Bearer ${token}` }),
             Accept: 'application/json',
         },
         fetch: (request) => fetchWithRetry(request),
@@ -193,4 +194,11 @@ export function describeError(status: number, error: unknown): string {
               ...fields.slice(1).map((line) => `  ${line}`),
           ].join('\n')
         : message;
+}
+
+/** Everything piped in, as it came. */
+export async function readStdin(): Promise<string> {
+    let input = '';
+    for await (const chunk of process.stdin) input += chunk;
+    return input;
 }

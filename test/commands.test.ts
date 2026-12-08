@@ -1,10 +1,13 @@
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { secretKeys } from '../src/core/secret.js';
 import { filemax, serve, tempDir } from './helpers.js';
 
 const TOKEN = 'fmx_test';
+const PERSONAL_TOKEN = 'fmx_personal';
 const PART_SIZE = 4;
 
 type FakeFile = {
@@ -25,6 +28,10 @@ async function fakeFilemax(options: { failPartOnce?: number } = {}) {
         { id: string; status: string; url: string | null; files: FakeFile[] }
     >();
     const storageAuth: Array<string | undefined> = [];
+    const validTokens = new Set([TOKEN, PERSONAL_TOKEN]);
+    const revoked: string[] = [];
+    const exchanges: Array<{ code: string; code_verifier: string }> = [];
+    const secrets = new Map<string, Record<string, unknown>>();
     let failures = options.failPartOnce === undefined ? 0 : 1;
     let nextId = 1;
 
@@ -66,7 +73,49 @@ async function fakeFilemax(options: { failPartOnce?: number } = {}) {
     });
 
     const api = await serve((request, response) => {
-        if (request.headers.authorization !== `Bearer ${TOKEN}`) {
+        if (request.method === 'POST' && request.url === '/api/v1/cli/token') {
+            const exchange = JSON.parse(request.body.toString());
+            exchanges.push(exchange);
+            if (exchange.code !== 'good-code') {
+                response
+                    .writeHead(400, { 'Content-Type': 'application/json' })
+                    .end(JSON.stringify({ message: 'Invalid code.' }));
+                return;
+            }
+            return {
+                data: {
+                    user: {
+                        id: 'u1',
+                        name: 'Ada Lovelace',
+                        email: 'ada@example.com',
+                    },
+                    tokens: [
+                        {
+                            token: PERSONAL_TOKEN,
+                            organization: {
+                                id: 'org0',
+                                name: 'Personal',
+                                personal: true,
+                            },
+                            abilities: ['read', 'write'],
+                            expires_at: null,
+                        },
+                        {
+                            token: TOKEN,
+                            organization: {
+                                id: 'org1',
+                                name: 'Mediamax',
+                                personal: false,
+                            },
+                            abilities: ['read'],
+                            expires_at: '2027-03-08T12:00:00+00:00',
+                        },
+                    ],
+                },
+            };
+        }
+        const bearer = request.headers.authorization?.replace(/^Bearer /, '');
+        if (!bearer || !validTokens.has(bearer)) {
             response
                 .writeHead(401, { 'Content-Type': 'application/json' })
                 .end(JSON.stringify({ message: 'Unauthenticated.' }));
@@ -89,15 +138,54 @@ async function fakeFilemax(options: { failPartOnce?: number } = {}) {
                         id: 1,
                         name: 'Ada Lovelace',
                         email: 'ada@example.com',
-                        organization: {
-                            id: 'org1',
-                            name: 'Mediamax',
-                            personal: false,
-                        },
+                        organization:
+                            bearer === PERSONAL_TOKEN
+                                ? {
+                                      id: 'org0',
+                                      name: 'Personal',
+                                      personal: true,
+                                  }
+                                : {
+                                      id: 'org1',
+                                      name: 'Mediamax',
+                                      personal: false,
+                                  },
                         abilities: ['read', 'write'],
                         token_expires_at: null,
                     },
                 };
+            case 'DELETE /user/token':
+                validTokens.delete(bearer);
+                revoked.push(bearer);
+                return;
+            case 'POST /secrets': {
+                const secret = {
+                    id: randomUUID(),
+                    ...body,
+                    title: body.label ?? 'Unlabelled secret',
+                    view_count: 0,
+                    available: true,
+                    reason: null,
+                    created_at: new Date().toISOString(),
+                    expires_at: new Date(
+                        Date.now() + body.expires_in_hours * 3_600_000,
+                    ).toISOString(),
+                };
+                secrets.set(secret.id, secret);
+                response
+                    .writeHead(201, { 'Content-Type': 'application/json' })
+                    .end(
+                        JSON.stringify({
+                            data: { ...secret, url: `${api.url}/s/abc` },
+                        }),
+                    );
+                return;
+            }
+            case 'GET /secrets?status=all&page=1&per_page=25':
+                return { data: [...secrets.values()] };
+            case 'DELETE /secrets/:id':
+                secrets.get(request.url!.split('/').pop()!)!.reason = 'deleted';
+                return;
             case 'POST /transfers': {
                 const id = `t${nextId++}`;
                 const files = (
@@ -168,6 +256,9 @@ async function fakeFilemax(options: { failPartOnce?: number } = {}) {
         url: api.url,
         transfers,
         storageAuth,
+        revoked,
+        exchanges,
+        secrets,
         servers: [api.server, storage.server] as Server[],
     };
 }
@@ -203,7 +294,7 @@ describe('login', () => {
             '--url',
             `${fake.url}/`,
         );
-        expect(json.organization.name).toBe('Mediamax');
+        expect(json.organizations[0].name).toBe('Mediamax');
 
         const config = JSON.parse(
             await readFile(join(work, 'config', 'config.json'), 'utf8'),
@@ -252,6 +343,103 @@ describe('login', () => {
             fake.url,
         );
         expect(chosen.json.url).toBe(fake.url);
+    });
+
+    it('signs in through the browser with a PKCE-bound code, one token per organization', async () => {
+        fake = await fakeFilemax();
+        process.env.BROWSER = 'none';
+        let stderr = '';
+        const spy = vi
+            .spyOn(console, 'error')
+            .mockImplementation((line: unknown) => {
+                stderr += String(line);
+            });
+        const login = filemax('login', '--browser', '--url', fake.url);
+        let link: URL | undefined;
+        while (!link) {
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            const found = /http\S+\/cli\/authorize\S+/.exec(stderr)?.[0];
+            if (found) link = new URL(found);
+        }
+        spy.mockRestore();
+        const callback = `http://127.0.0.1:${link.searchParams.get('port')}/callback`;
+
+        expect(
+            (await fetch(`${callback}?code=good-code&state=forged`)).status,
+        ).toBe(404);
+        const page = await fetch(
+            `${callback}?code=good-code&state=${link.searchParams.get('state')}`,
+        );
+        expect(await page.text()).toContain('signed in');
+
+        const { json, exitCode } = await login;
+        expect(exitCode).toBe(0);
+        expect(
+            json.organizations.map((org: { name: string }) => org.name),
+        ).toEqual(['Personal', 'Mediamax']);
+        const [exchange] = fake.exchanges;
+        expect(
+            createHash('sha256')
+                .update(exchange!.code_verifier)
+                .digest('base64url'),
+        ).toBe(link.searchParams.get('challenge'));
+
+        const accounts = (await filemax('org:list')).json;
+        expect(accounts).toHaveLength(2);
+        expect(
+            accounts.find((account: { current: boolean }) => account.current)
+                .name,
+        ).toBe('Mediamax');
+    });
+
+    it('stops when the sign-in is cancelled in the browser', async () => {
+        fake = await fakeFilemax();
+        process.env.BROWSER = 'none';
+        let stderr = '';
+        const spy = vi
+            .spyOn(console, 'error')
+            .mockImplementation((line: unknown) => {
+                stderr += String(line);
+            });
+        const login = filemax('login', '--browser', '--url', fake.url);
+        let link: URL | undefined;
+        while (!link) {
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            const found = /http\S+\/cli\/authorize\S+/.exec(stderr)?.[0];
+            if (found) link = new URL(found);
+        }
+        spy.mockRestore();
+        await fetch(
+            `http://127.0.0.1:${link.searchParams.get('port')}/callback?error=access_denied&state=${link.searchParams.get('state')}`,
+        );
+
+        const { json, exitCode } = await login;
+        expect(exitCode).toBe(1);
+        expect(json.error.message).toContain('cancelled');
+        expect(fake.exchanges).toEqual([]);
+    });
+
+    it('revokes the tokens it forgets on logout', async () => {
+        fake = await fakeFilemax();
+        await filemax('login', '--token', TOKEN, '--url', fake.url);
+        await filemax('login', '--token', PERSONAL_TOKEN, '--url', fake.url);
+
+        const { json } = await filemax('logout', '--all');
+        expect(json).toEqual({ removed: 2, not_revoked: [] });
+        expect(fake.revoked.sort()).toEqual([PERSONAL_TOKEN, TOKEN].sort());
+        expect((await filemax('org:list')).json).toEqual([]);
+    });
+
+    it('still forgets a token it could not revoke, and says so', async () => {
+        fake = await fakeFilemax();
+        await filemax('login', '--token', TOKEN, '--url', fake.url);
+        fake.servers.forEach((server) => server.close());
+        const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+        const { json } = await filemax('logout');
+        spy.mockRestore();
+        expect(json.not_revoked).toEqual(['Mediamax']);
+        expect((await filemax('org:list')).json).toEqual([]);
     });
 
     it('asks you to sign in first', async () => {
@@ -396,5 +584,60 @@ describe('send and download', () => {
         );
         expect(exitCode).toBe(2);
         expect(json.error.message).toContain('same paths');
+    });
+});
+
+describe('secrets', () => {
+    beforeEach(async () => {
+        fake = await fakeFilemax();
+        process.env.FILEMAX_TOKEN = TOKEN;
+        process.env.FILEMAX_URL = fake.url;
+    });
+
+    it('encrypts here and sends Filemax only the ciphertext and verifier', async () => {
+        const text = 'DB_PASSWORD=hunter2\nAPI_KEY=àèì\n';
+        await writeFile(join(work, '.env'), text);
+
+        const { json, exitCode } = await filemax(
+            'secret:create',
+            '--file',
+            join(work, '.env'),
+            '--label',
+            'Staging .env',
+            '--views',
+            '5',
+            '--expires',
+            '7d',
+        );
+        expect(exitCode).toBe(0);
+        expect(json.link).toBe(`${fake.url}/s/abc#${json.key}`);
+
+        const [sent] = [...fake.secrets.values()];
+        expect(sent).toMatchObject({
+            label: 'Staging .env',
+            max_views: 5,
+            expires_in_hours: 168,
+        });
+        expect(JSON.stringify(sent)).not.toContain('hunter2');
+        expect(JSON.stringify(sent)).not.toContain(json.key);
+        const keys = await secretKeys(json.key);
+        expect(sent!.verifier).toBe(keys.verifier);
+        expect(await keys.decrypt(sent!.payload as string)).toBe(text);
+    });
+
+    it('lists and revokes secrets', async () => {
+        await writeFile(join(work, 'key.txt'), 'ssh-ed25519 AAAA');
+        const { json: created } = await filemax(
+            'secret:create',
+            '--file',
+            join(work, 'key.txt'),
+        );
+
+        expect((await filemax('secret:list')).json.data).toHaveLength(1);
+        expect((await filemax('secret:revoke', created.id)).exitCode).toBe(2);
+        expect(
+            (await filemax('secret:revoke', created.id, '--force')).json,
+        ).toEqual({ id: created.id, revoked: true });
+        expect(fake.secrets.get(created.id)!.reason).toBe('deleted');
     });
 });
