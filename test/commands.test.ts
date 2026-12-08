@@ -1,7 +1,7 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { filemax, serve, tempDir } from './helpers.js';
 
 const TOKEN = 'fmx_test';
@@ -358,6 +358,31 @@ describe('send and download', () => {
             ...paths,
         );
         expect(exitCode).toBe(2);
+    });
+
+    it('prints the live link when emailing it fails', async () => {
+        const paths = await sampleFiles();
+        let stderr = '';
+        const spy = vi
+            .spyOn(console, 'error')
+            .mockImplementation((line: unknown) => {
+                stderr += String(line);
+            });
+        try {
+            const { exitCode } = await filemax(
+                'send',
+                ...paths,
+                '--to',
+                'anna@example.com',
+            );
+            expect(exitCode).not.toBe(0);
+        } finally {
+            spy.mockRestore();
+        }
+        expect(stderr).toContain('/t/share-t1');
+        expect(stderr).toContain(
+            'filemax transfer:notify t1 --to anna@example.com',
+        );
     });
 
     it('refuses to resume with different files', async () => {

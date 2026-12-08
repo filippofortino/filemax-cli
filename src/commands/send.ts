@@ -142,7 +142,8 @@ export class Send extends FilemaxCommand {
             );
         } catch (error) {
             bar?.error('Upload stopped');
-            this.logToStderr(
+            // console.error, not logToStderr: recovery hints must reach stderr in JSON mode too.
+            console.error(
                 `Nothing is lost: run \`filemax send --resume ${draft.id} -- ${paths.map(shellQuote).join(' ')}\` to finish it.`,
             );
             throw error;
@@ -161,7 +162,12 @@ export class Send extends FilemaxCommand {
                     params: { path: { transfer: draft.id } },
                     body: { emails: flags.to },
                 }),
-            );
+            ).catch((error: unknown) => {
+                console.error(
+                    `The link is live at ${transfer.url ?? ''} but emailing it failed: run \`filemax transfer:notify ${draft.id} ${flags.to!.map((email) => `--to ${shellQuote(email)}`).join(' ')}\` to try again.`,
+                );
+                throw error;
+            });
             this.log(`Emailed the link to ${flags.to.join(', ')}.`);
         }
 
