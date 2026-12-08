@@ -14,19 +14,22 @@ Or download the `.tgz` from the latest [release](https://github.com/filippoforti
 
 ## Getting started
 
-Create a token in Filemax under **Settings › API tokens** (one per organization), then:
-
 ```sh
-filemax login               # paste the token
+filemax login               # approve in your browser, for one or more organizations
 filemax whoami
 filemax send report.pdf photos/ --to anna@example.com
 filemax transfer:list
 filemax transfer:download   # pick a transfer, saves into the current folder
 filemax received:list
 filemax drop:create --title "Photos from the shoot"
+cat .env | filemax secret:create --label "Staging .env"
 ```
 
-Sign in once per organization; `filemax org:switch` moves between them. Every command has `--help`, and asks for anything you leave out.
+`filemax org:switch` moves between the organizations you signed in to, and `filemax logout` revokes the token it forgets. Every command has `--help`, and asks for anything you leave out.
+
+`secret:create` encrypts the text on your machine, the same way the web app does: Filemax only gets the ciphertext, and the key travels in the link after `#`.
+
+Over SSH, or anywhere the browser can't reach this machine, create a token in Filemax under **Settings › API tokens** and pipe it in: `echo $TOKEN | filemax login`.
 
 An interrupted `send` keeps its draft: run the command it prints (`filemax send --resume <id> <same paths>`) to upload only what is missing.
 
@@ -39,6 +42,7 @@ With `--json`, `-n`, in CI, or when stdin is not a terminal, commands print JSON
 | `FILEMAX_TOKEN`      | Use this token instead of the stored one. It is never written to disk.       |
 | `FILEMAX_URL`        | The server, for `FILEMAX_TOKEN` and `login` (default `https://filemax.dev`). |
 | `FILEMAX_CONFIG_DIR` | Where tokens are stored (default `~/.config/filemax`).                       |
+| `BROWSER`            | The command `login` opens the sign-in page with, or `none`.                  |
 
 ## Development
 

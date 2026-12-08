@@ -60,6 +60,9 @@
             "received": {
                 "description": "Files people sent you through Drops"
             },
+            "secret": {
+                "description": "Share passwords and keys that open a limited number of times"
+            },
             "transfer": {
                 "description": "Manage the transfers you sent"
             }

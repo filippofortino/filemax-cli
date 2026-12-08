@@ -3,7 +3,7 @@
     "info": {
         "title": "Filemax API",
         "version": "1.0.0",
-        "description": "Send and receive files from scripts and tools: everything the web app's **Transfers**, **Received** and **Drops** pages do.\n\n## Authentication\n\nCreate a token in **Settings \u203a API tokens** and send it as a bearer token:\n\n```\nAuthorization: Bearer fmx_\u2026\n```\n\nEach token works in **one organization**, chosen when you create it: it only sees and creates transfers and Drops there. A **Read only** token can list and download; anything that changes something needs **Full access**. A token stops working when it expires, when you revoke it, or when you leave its organization.\n\n## Sending files\n\n1. **Create a transfer** with each file's name and size. The response lists each file's `id` and `part_size`.\n2. **Sign parts** of a file, up to 100 at a time. Part `n` is the bytes from `(n - 1) \u00d7 part_size` up to `n \u00d7 part_size`, or to the end of the file.\n3. **PUT** each part's bytes to its `url`, with its `headers`. Skip parts marked `completed`: that's how an interrupted upload resumes.\n4. **Complete** each file once all its parts are up. If that call fails or times out, retry it before signing again: storage may already have the whole file.\n5. **Finalize** the transfer. Its `url` is the link to share.\n\nUpload and download URLs usually point at the storage service. Send your token only to this API's host, never to a storage URL.\n\n## Errors and limits\n\nErrors are JSON with a `message`, plus `errors` by field for a `422`. Records outside the token's organization look missing (`404`).\n\nYou can make 600 requests a minute. Past that you get a `429`: wait for the seconds in `Retry-After`. Retry a `503` after a short wait."
+        "description": "Send and receive files from scripts and tools: everything the web app's **Transfers**, **Received**, **Drops** and **Secrets** pages do.\n\n## Authentication\n\nCreate a token in **Settings \u203a API tokens** and send it as a bearer token:\n\n```\nAuthorization: Bearer fmx_\u2026\n```\n\nEach token works in **one organization**, chosen when you create it: it only sees and creates transfers, Drops and Secrets there. A **Read only** token can list and download; anything that changes something needs **Full access**. A token stops working when it expires, when you revoke it, or when you leave its organization.\n\nA command-line tool can instead have the user sign in in their browser: see **Swap a sign-in code for tokens**.\n\n## Sending files\n\n1. **Create a transfer** with each file's name and size. The response lists each file's `id` and `part_size`.\n2. **Sign parts** of a file, up to 100 at a time. Part `n` is the bytes from `(n - 1) \u00d7 part_size` up to `n \u00d7 part_size`, or to the end of the file.\n3. **PUT** each part's bytes to its `url`, with its `headers`. Skip parts marked `completed`: that's how an interrupted upload resumes.\n4. **Complete** each file once all its parts are up. If that call fails or times out, retry it before signing again: storage may already have the whole file.\n5. **Finalize** the transfer. Its `url` is the link to share.\n\nUpload and download URLs usually point at the storage service. Send your token only to this API's host, never to a storage URL.\n\n## Errors and limits\n\nErrors are JSON with a `message`, plus `errors` by field for a `422`. Records outside the token's organization look missing (`404`).\n\nYou can make 600 requests a minute. Past that you get a `429`: wait for the seconds in `Retry-After`. Retry a `503` after a short wait."
     },
     "servers": [
         {
@@ -30,6 +30,10 @@
         {
             "name": "Drops",
             "description": "Links anyone can upload files to."
+        },
+        {
+            "name": "Secrets",
+            "description": "Text that opens a limited number of times, encrypted before it leaves your machine."
         }
     ],
     "security": [
@@ -2027,6 +2031,503 @@
                     }
                 }
             }
+        },
+        "\/secrets": {
+            "get": {
+                "operationId": "secrets.index",
+                "description": "Your Secrets in the token's organization, newest first. `soon` lists the ones still open that expire within 24 hours.",
+                "summary": "List Secrets",
+                "tags": ["Secrets"],
+                "parameters": [
+                    {
+                        "name": "status",
+                        "in": "query",
+                        "schema": {
+                            "type": ["string", "null"],
+                            "enum": ["all", "active", "soon", "expired", null]
+                        }
+                    },
+                    {
+                        "name": "search",
+                        "in": "query",
+                        "schema": {
+                            "type": ["string", "null"],
+                            "maxLength": 255
+                        }
+                    },
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "schema": {
+                            "type": ["integer", "null"],
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "per_page",
+                        "in": "query",
+                        "schema": {
+                            "type": ["integer", "null"],
+                            "minimum": 1,
+                            "maximum": 50
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Paginated set of `Secret`",
+                        "content": {
+                            "application\/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#\/components\/schemas\/Secret"
+                                            }
+                                        },
+                                        "links": {
+                                            "type": "object",
+                                            "properties": {
+                                                "first": {
+                                                    "type": ["string", "null"]
+                                                },
+                                                "last": {
+                                                    "type": ["string", "null"]
+                                                },
+                                                "prev": {
+                                                    "type": ["string", "null"]
+                                                },
+                                                "next": {
+                                                    "type": ["string", "null"]
+                                                }
+                                            },
+                                            "required": [
+                                                "first",
+                                                "last",
+                                                "prev",
+                                                "next"
+                                            ]
+                                        },
+                                        "meta": {
+                                            "type": "object",
+                                            "properties": {
+                                                "current_page": {
+                                                    "type": "integer",
+                                                    "minimum": 1
+                                                },
+                                                "from": {
+                                                    "type": ["integer", "null"],
+                                                    "minimum": 1
+                                                },
+                                                "last_page": {
+                                                    "type": "integer",
+                                                    "minimum": 1
+                                                },
+                                                "links": {
+                                                    "type": "array",
+                                                    "description": "Generated paginator links.",
+                                                    "items": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                            "url": {
+                                                                "type": [
+                                                                    "string",
+                                                                    "null"
+                                                                ]
+                                                            },
+                                                            "label": {
+                                                                "type": "string"
+                                                            },
+                                                            "active": {
+                                                                "type": "boolean"
+                                                            }
+                                                        },
+                                                        "required": [
+                                                            "url",
+                                                            "label",
+                                                            "active"
+                                                        ]
+                                                    }
+                                                },
+                                                "path": {
+                                                    "type": ["string", "null"],
+                                                    "description": "Base path for paginator generated URLs."
+                                                },
+                                                "per_page": {
+                                                    "type": "integer",
+                                                    "description": "Number of items shown per page.",
+                                                    "minimum": 0
+                                                },
+                                                "to": {
+                                                    "type": ["integer", "null"],
+                                                    "description": "Number of the last item in the slice.",
+                                                    "minimum": 1
+                                                },
+                                                "total": {
+                                                    "type": "integer",
+                                                    "description": "Total number of items being paginated.",
+                                                    "minimum": 0
+                                                }
+                                            },
+                                            "required": [
+                                                "current_page",
+                                                "from",
+                                                "last_page",
+                                                "links",
+                                                "path",
+                                                "per_page",
+                                                "to",
+                                                "total"
+                                            ]
+                                        }
+                                    },
+                                    "required": ["data", "links", "meta"]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "$ref": "#\/components\/responses\/AuthorizationException"
+                    },
+                    "401": {
+                        "$ref": "#\/components\/responses\/AuthenticationException"
+                    },
+                    "422": {
+                        "$ref": "#\/components\/responses\/ValidationException"
+                    }
+                }
+            },
+            "post": {
+                "operationId": "secrets.store",
+                "description": "Encrypt the text yourself: Filemax never sees it or its key. Pick a key of 20 Crockford base32 characters, then derive\ntwo values from it with HKDF-SHA256 and an empty salt: an AES-256-GCM key (info `filemax-secret-encryption`) and\n32 verifier bytes (info `filemax-secret-verifier`). Pad the UTF-8 text with 0x80 then zeros to a multiple of 256 bytes,\nencrypt it with a random 12-byte IV, and send base64 of IV + ciphertext as `payload` and the base64url verifier as\n`verifier`. Share `url` followed by `#` and the key.",
+                "summary": "Create a Secret",
+                "tags": ["Secrets"],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application\/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "label": {
+                                        "type": ["string", "null"],
+                                        "maxLength": 120
+                                    },
+                                    "payload": {
+                                        "type": "string",
+                                        "description": "Base64 of IV + AES-GCM ciphertext for up to 10,000 characters of UTF-8 text.",
+                                        "pattern": "^[A-Za-z0-9+\\\/]+={0,2}$",
+                                        "minLength": 40,
+                                        "maxLength": 60000
+                                    },
+                                    "verifier": {
+                                        "type": "string",
+                                        "pattern": "^[A-Za-z0-9_-]{43}$"
+                                    },
+                                    "max_views": {
+                                        "type": "integer",
+                                        "enum": [1, 5]
+                                    },
+                                    "expires_in_hours": {
+                                        "type": "integer",
+                                        "enum": [1, 24, 168]
+                                    }
+                                },
+                                "required": [
+                                    "payload",
+                                    "verifier",
+                                    "max_views",
+                                    "expires_in_hours"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": {
+                        "description": "`Secret`",
+                        "content": {
+                            "application\/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#\/components\/schemas\/Secret"
+                                        }
+                                    },
+                                    "required": ["data"]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "$ref": "#\/components\/responses\/AuthorizationException"
+                    },
+                    "401": {
+                        "$ref": "#\/components\/responses\/AuthenticationException"
+                    },
+                    "422": {
+                        "$ref": "#\/components\/responses\/ValidationException"
+                    }
+                }
+            }
+        },
+        "\/secrets\/{secret}": {
+            "get": {
+                "operationId": "secrets.show",
+                "summary": "Get a Secret",
+                "tags": ["Secrets"],
+                "parameters": [
+                    {
+                        "name": "secret",
+                        "in": "path",
+                        "required": true,
+                        "description": "The secret ID",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "`Secret`",
+                        "content": {
+                            "application\/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#\/components\/schemas\/Secret"
+                                        }
+                                    },
+                                    "required": ["data"]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "$ref": "#\/components\/responses\/AuthorizationException"
+                    },
+                    "404": {
+                        "$ref": "#\/components\/responses\/ModelNotFoundException"
+                    },
+                    "401": {
+                        "$ref": "#\/components\/responses\/AuthenticationException"
+                    }
+                }
+            },
+            "delete": {
+                "operationId": "secrets.destroy",
+                "description": "Its link stops working and Filemax drops the ciphertext. Deleting one that can no longer be opened changes nothing.",
+                "summary": "Delete a Secret",
+                "tags": ["Secrets"],
+                "parameters": [
+                    {
+                        "name": "secret",
+                        "in": "path",
+                        "required": true,
+                        "description": "The secret ID",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No content"
+                    },
+                    "403": {
+                        "$ref": "#\/components\/responses\/AuthorizationException"
+                    },
+                    "404": {
+                        "$ref": "#\/components\/responses\/ModelNotFoundException"
+                    },
+                    "401": {
+                        "$ref": "#\/components\/responses\/AuthenticationException"
+                    }
+                }
+            }
+        },
+        "\/cli\/token": {
+            "post": {
+                "operationId": "cli.token",
+                "description": "The last step of a browser sign-in. Open `\/cli\/authorize` with `challenge` (base64url SHA-256 of a random verifier),\n`port`, `state` and `name`; once the user approves, Filemax sends `code` and `state` to `http:\/\/127.0.0.1:{port}\/callback`.\nPost the code with its verifier within 5 minutes to get one token per organization the user chose. Each code works once.",
+                "summary": "Swap a sign-in code for tokens",
+                "tags": ["Account"],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application\/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "code": {
+                                        "type": "string",
+                                        "description": "The one-time code Filemax sent to the CLI's callback.",
+                                        "minLength": 40,
+                                        "maxLength": 40
+                                    },
+                                    "code_verifier": {
+                                        "type": "string",
+                                        "description": "The PKCE verifier whose S256 challenge the sign-in link carried (RFC 7636).",
+                                        "pattern": "^[A-Za-z0-9._~-]{43,128}$"
+                                    }
+                                },
+                                "required": ["code", "code_verifier"]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "content": {
+                            "application\/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "user": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "id": {
+                                                            "type": "string"
+                                                        },
+                                                        "name": {
+                                                            "type": "string"
+                                                        },
+                                                        "email": {
+                                                            "type": "string"
+                                                        }
+                                                    },
+                                                    "required": [
+                                                        "id",
+                                                        "name",
+                                                        "email"
+                                                    ]
+                                                },
+                                                "tokens": {
+                                                    "type": "array",
+                                                    "items": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                            "token": {
+                                                                "type": "string"
+                                                            },
+                                                            "organization": {
+                                                                "type": "object",
+                                                                "properties": {
+                                                                    "id": {
+                                                                        "type": "string"
+                                                                    },
+                                                                    "name": {
+                                                                        "type": "string"
+                                                                    },
+                                                                    "personal": {
+                                                                        "type": "boolean"
+                                                                    }
+                                                                },
+                                                                "required": [
+                                                                    "id",
+                                                                    "name",
+                                                                    "personal"
+                                                                ]
+                                                            },
+                                                            "abilities": {
+                                                                "type": "array",
+                                                                "items": {
+                                                                    "type": "string"
+                                                                }
+                                                            },
+                                                            "expires_at": {
+                                                                "type": [
+                                                                    "string",
+                                                                    "null"
+                                                                ]
+                                                            }
+                                                        },
+                                                        "required": [
+                                                            "token",
+                                                            "organization",
+                                                            "abilities",
+                                                            "expires_at"
+                                                        ]
+                                                    }
+                                                }
+                                            },
+                                            "required": ["user", "tokens"]
+                                        }
+                                    },
+                                    "required": ["data"]
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "An error",
+                        "content": {
+                            "application\/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "message": {
+                                            "type": "string",
+                                            "description": "Error overview.",
+                                            "examples": [
+                                                "This sign-in code is invalid or has expired. Run \u201cfilemax login\u201d again."
+                                            ]
+                                        }
+                                    },
+                                    "required": ["message"]
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too many requests",
+                        "content": {
+                            "application\/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "message": {
+                                            "type": "string",
+                                            "description": "Error overview."
+                                        }
+                                    },
+                                    "required": ["message"]
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "$ref": "#\/components\/responses\/ValidationException"
+                    }
+                },
+                "security": []
+            }
+        },
+        "\/user\/token": {
+            "delete": {
+                "operationId": "user.token.destroy",
+                "description": "The token stops working at once: a CLI's \"logout\". Read-only tokens can revoke themselves too.",
+                "summary": "Revoke the current token",
+                "tags": ["Account"],
+                "responses": {
+                    "204": {
+                        "description": "No content"
+                    },
+                    "401": {
+                        "$ref": "#\/components\/responses\/AuthenticationException"
+                    }
+                }
+            }
         }
     },
     "components": {
@@ -2371,6 +2872,79 @@
                 ],
                 "title": "ReceivedUpload"
             },
+            "Secret": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "labelled": {
+                        "type": "boolean"
+                    },
+                    "created_at": {
+                        "type": "string"
+                    },
+                    "expires_at": {
+                        "type": "string"
+                    },
+                    "max_views": {
+                        "type": "integer"
+                    },
+                    "view_count": {
+                        "type": "integer"
+                    },
+                    "last_opened_at": {
+                        "type": ["string", "null"]
+                    },
+                    "wrong_key_count": {
+                        "type": "integer"
+                    },
+                    "last_wrong_key_at": {
+                        "type": ["string", "null"]
+                    },
+                    "revoked_at": {
+                        "type": ["string", "null"]
+                    },
+                    "available": {
+                        "type": "boolean"
+                    },
+                    "expiring_soon": {
+                        "type": "boolean"
+                    },
+                    "expires_in": {
+                        "type": ["string", "null"]
+                    },
+                    "reason": {
+                        "type": ["string", "null"],
+                        "enum": ["deleted", "opened", "expired", null]
+                    },
+                    "url": {
+                        "type": "string",
+                        "description": "Only when just created: share it with \"#\" and the key appended."
+                    }
+                },
+                "required": [
+                    "id",
+                    "title",
+                    "labelled",
+                    "created_at",
+                    "expires_at",
+                    "max_views",
+                    "view_count",
+                    "last_opened_at",
+                    "wrong_key_count",
+                    "last_wrong_key_at",
+                    "revoked_at",
+                    "available",
+                    "expiring_soon",
+                    "expires_in",
+                    "reason"
+                ],
+                "title": "Secret"
+            },
             "Transfer": {
                 "type": "object",
                 "properties": {
@@ -2537,23 +3111,6 @@
             }
         },
         "responses": {
-            "AuthenticationException": {
-                "description": "Unauthenticated",
-                "content": {
-                    "application\/json": {
-                        "schema": {
-                            "type": "object",
-                            "properties": {
-                                "message": {
-                                    "type": "string",
-                                    "description": "Error overview."
-                                }
-                            },
-                            "required": ["message"]
-                        }
-                    }
-                }
-            },
             "ValidationException": {
                 "description": "Validation error",
                 "content": {
@@ -2577,6 +3134,23 @@
                                 }
                             },
                             "required": ["message", "errors"]
+                        }
+                    }
+                }
+            },
+            "AuthenticationException": {
+                "description": "Unauthenticated",
+                "content": {
+                    "application\/json": {
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "message": {
+                                    "type": "string",
+                                    "description": "Error overview."
+                                }
+                            },
+                            "required": ["message"]
                         }
                     }
                 }
