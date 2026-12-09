@@ -4,7 +4,7 @@ Send and receive files with [Filemax](https://filemax.dev) from the terminal: tr
 
 ## Install
 
-Needs Node.js 22.18 or newer. This installs the newest release:
+Needs Node.js 22.18 or newer. This installs the newest `v0` release tag, never `main`:
 
 ```sh
 npm install -g github:filippofortino/filemax-cli#semver:^0
