@@ -278,8 +278,7 @@ async function dropSettings(
     );
     const size = (message: string, initial: number | undefined) =>
         command.askOptional(message, {
-            initialValue:
-                initial === undefined ? undefined : formatBytes(initial),
+            initialValue: initial === undefined ? undefined : String(initial),
             placeholder: '2GB',
             validate: (value) => {
                 try {

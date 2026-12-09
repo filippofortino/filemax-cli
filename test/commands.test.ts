@@ -836,6 +836,32 @@ describe('interactive wizard', () => {
         });
     });
 
+    it('lets you keep or drop a password and size limit passed as flags', async () => {
+        const { exitCode } = await inTerminal(
+            ['', '', '7', false, true, true, ''],
+            Send,
+            ...(await sampleFiles()),
+            '-i',
+            '--password',
+            'existing password',
+        );
+        expect(exitCode).toBe(0);
+        expect(fake.created[0]).toMatchObject({
+            password_protected: true,
+            password: 'existing password',
+        });
+
+        await inTerminal(
+            ['Scans', '', '7', '30', true, [], '', '1234567', ''],
+            DropCreate,
+            '-i',
+            '--max-file-size',
+            '1234567',
+        );
+        expect(wizard.asked[7]).toMatchObject({ initialValue: '1234567' });
+        expect(fake.drops[0]).toMatchObject({ max_file_size: 1_234_567 });
+    });
+
     it('opens when a command is typed bare in a terminal', async () => {
         const [report, photos] = await sampleFiles();
         const { exitCode } = await inTerminal(

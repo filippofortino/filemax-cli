@@ -92,6 +92,9 @@ export class Send extends FilemaxCommand {
                 exit: 2,
             });
 
+        // Before reading the files, so they can't change between being listed and uploaded.
+        if (flags.interactive) Object.assign(flags, await this.settings(flags));
+
         const local = await collectFiles(paths).catch((error: Error) =>
             this.error(error.message, { exit: 2 }),
         );
@@ -102,8 +105,6 @@ export class Send extends FilemaxCommand {
                 `A transfer holds up to 1,000 files; these paths have ${local.length}.`,
                 { exit: 2 },
             );
-
-        if (flags.interactive) Object.assign(flags, await this.settings(flags));
 
         const api = await this.api();
         const draft = flags.resume
@@ -240,38 +241,42 @@ export class Send extends FilemaxCommand {
             '--expires',
             flags.expires,
         );
+        // A personal account only takes public links, but an explicit --members is never silently widened.
         const members =
-            !(await this.account()).organization.personal &&
-            (await this.choose(
-                'Who can open it?',
-                [
-                    { value: false, label: 'Anyone with the link' },
-                    {
-                        value: true,
-                        label: "Only your organization's members",
-                    },
-                ],
-                '--members',
-                flags.members,
-            ));
-        const password =
+            (await this.account()).organization.personal && !flags.members
+                ? false
+                : await this.choose(
+                      'Who can open it?',
+                      [
+                          { value: false, label: 'Anyone with the link' },
+                          {
+                              value: true,
+                              label: "Only your organization's members",
+                          },
+                      ],
+                      '--members',
+                      flags.members,
+                  );
+        const protect =
             !members &&
-            (flags.password !== undefined ||
-                (await this.askYesNo(
-                    'Protect the link with a password?',
-                    false,
-                )))
-                ? (flags.password ??
-                  this.answer<string>(
-                      await prompts.password({
-                          message: 'Password',
-                          validate: (value) =>
-                              (value?.length ?? 0) >= 8
-                                  ? undefined
-                                  : 'Use 8 characters or more',
-                      }),
-                  ))
-                : undefined;
+            (await this.askYesNo(
+                'Protect the link with a password?',
+                flags.password !== undefined,
+            ));
+        const password = !protect
+            ? undefined
+            : flags.password !== undefined &&
+                (await this.askYesNo('Keep the password you passed?', true))
+              ? flags.password
+              : this.answer<string>(
+                    await prompts.password({
+                        message: 'Password',
+                        validate: (value) =>
+                            (value?.length ?? 0) >= 8
+                                ? undefined
+                                : 'Use 8 characters or more',
+                    }),
+                );
         const to = await this.askOptional('Email the link to (optional)', {
             initialValue: flags.to?.join(', '),
             placeholder: 'anna@example.com, ben@example.com',
