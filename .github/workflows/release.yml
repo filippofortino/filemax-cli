@@ -26,3 +26,26 @@ jobs:
       - run: gh release create "$GITHUB_REF_NAME" filemax-cli-*.tgz --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
+
+  # The repo doubles as its own Homebrew tap, so main's formula follows the latest release.
+  formula:
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+      - run: gh release download "$GITHUB_REF_NAME" --pattern 'filemax-cli-*.tgz'
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: |
+          file=$(ls filemax-cli-*.tgz)
+          sum=$(sha256sum "$file" | cut -d ' ' -f 1)
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$file"
+          sed -i -E "s|^  url \".*\"|  url \"$url\"|; s|^  sha256 \".*\"|  sha256 \"$sum\"|" Formula/filemax.rb
+          rm "$file"
+          git diff --quiet Formula/filemax.rb && exit 0
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -am "Point the Homebrew formula at $GITHUB_REF_NAME"
+          git push origin HEAD:main
