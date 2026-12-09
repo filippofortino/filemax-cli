@@ -4,10 +4,10 @@ Send and receive files with [Filemax](https://filemax.dev) from the terminal: tr
 
 ## Install
 
-Needs Node.js 22.18 or newer:
+Needs Node.js 22.18 or newer. This installs the newest release:
 
 ```sh
-npm install -g github:filippofortino/filemax-cli
+npm install -g github:filippofortino/filemax-cli#semver:^0
 ```
 
 Or download the `.tgz` from the latest [release](https://github.com/filippofortino/filemax-cli/releases) and run `npm install -g ./filemax-cli-<version>.tgz`.
@@ -56,4 +56,4 @@ npm run fmt
 
 The API client in `src/api/schema.ts` is generated from Filemax's OpenAPI spec: `npm run api:fetch && npm run api:generate` (set `FILEMAX_URL` to use a local server). The `spec-drift` workflow checks it against filemax.dev every Monday.
 
-To release, bump `version` in `package.json`, then push a matching tag (`v0.2.0`); the release workflow attaches the package.
+To release, bump `version` in `package.json`, then push a matching tag (`v0.2.0`); the release workflow attaches the package. At 1.0, change the `semver:^0` install range here and on Filemax's API tokens page.
