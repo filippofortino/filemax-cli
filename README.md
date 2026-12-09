@@ -16,10 +16,10 @@ brew install filemax
 With npm, on Node.js 22.18 or newer:
 
 ```sh
-npm install -g filemax
+npm install -g @filemax/cli
 ```
 
-Or download the `.tgz` from the latest [release](https://github.com/filippofortino/filemax-cli/releases) and run `npm install -g ./filemax-<version>.tgz`.
+Or download the `.tgz` from the latest [release](https://github.com/filippofortino/filemax-cli/releases) and run `npm install -g` on it.
 
 ## Getting started
 
@@ -65,4 +65,4 @@ npm run fmt
 
 The API client in `src/api/schema.ts` is generated from Filemax's OpenAPI spec: `npm run api:fetch && npm run api:generate` (set `FILEMAX_URL` to use a local server). The `spec-drift` workflow checks it against filemax.dev every Monday.
 
-To release, bump `version` in `package.json`, then push a matching tag (`v0.2.0`); the release workflow attaches the package, publishes it to npm and points the Homebrew formula in `Formula/filemax.rb` at it.
+To release, bump `version` in `package.json`, then push a matching tag (`v0.2.0`); the release workflow attaches the package, publishes it to npm and points the Homebrew formula in `Formula/filemax.rb` at it. npm publishing uses [trusted publishing](https://docs.npmjs.com/trusted-publishers): the `@filemax/cli` package on npmjs.com must list this repo's `release.yml` as its trusted publisher.

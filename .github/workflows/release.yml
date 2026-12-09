@@ -26,12 +26,13 @@ jobs:
       - run: test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
       - run: npm test
       - run: npm pack
-      - run: gh release create "$GITHUB_REF_NAME" filemax-*.tgz --generate-notes
+      # Skipped on a re-run, so a failed npm publish can be retried.
+      - run: gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" filemax-cli-*.tgz --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
       # Trusted publishing needs npm 11.5.1 or newer; Node 22 ships npm 10.
       - run: npm install -g npm@12.2.3
-      - run: npm publish filemax-*.tgz
+      - run: npm publish filemax-cli-*.tgz
 
   # The repo doubles as its own Homebrew tap, so main's formula follows the latest release.
   formula:
@@ -41,11 +42,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
-      - run: gh release download "$GITHUB_REF_NAME" --pattern 'filemax-*.tgz'
+      - run: gh release download "$GITHUB_REF_NAME" --pattern 'filemax-cli-*.tgz'
         env:
           GH_TOKEN: ${{ github.token }}
       - run: |
-          file=$(ls filemax-*.tgz)
+          file=$(ls filemax-cli-*.tgz)
           sum=$(sha256sum "$file" | cut -d ' ' -f 1)
           url="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$file"
           sed -i -E "s|^  url \".*\"|  url \"$url\"|; s|^  sha256 \".*\"|  sha256 \"$sum\"|" Formula/filemax.rb

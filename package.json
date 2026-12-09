@@ -1,11 +1,14 @@
 {
-    "name": "filemax",
+    "name": "@filemax/cli",
     "version": "0.1.0",
     "description": "Send and receive files with Filemax from the terminal",
     "license": "UNLICENSED",
     "repository": {
         "type": "git",
         "url": "git+https://github.com/filippofortino/filemax-cli.git"
+    },
+    "publishConfig": {
+        "access": "public"
     },
     "bin": {
         "filemax": "bin/run.js"
