@@ -1,10 +1,13 @@
-import { Args, Flags } from '@oclif/core';
+import * as prompts from '@clack/prompts';
+import { Args, Flags, type Interfaces } from '@oclif/core';
 import type { components } from '../api/schema.js';
 import { FilemaxCommand } from '../core/command.js';
 import { formatBytes, formatDate, parseBytes, table } from '../core/format.js';
+import { splitList } from './send.js';
 import { pageFlags } from './transfer.js';
 
 type Drop = components['schemas']['Drop'];
+type DropFlags = Interfaces.InferredFlags<typeof DropCreate.flags>;
 
 const dropArg = {
     drop: Args.string({ description: 'Drop ID (leave out to pick one)' }),
@@ -161,10 +164,18 @@ export class DropCreate extends DropCommand {
             description: 'Days each upload is kept',
         })(),
         ...restrictionFlags,
+        interactive: Flags.boolean({
+            char: 'i',
+            description:
+                'Choose each setting step by step; flags you pass become the suggested answers',
+        }),
     };
 
     async run(): Promise<Drop> {
-        const { flags } = await this.parse(DropCreate);
+        const { flags: parsed } = await this.parse(DropCreate);
+        const flags = { ...parsed };
+        if (this.wizard(flags.interactive))
+            Object.assign(flags, await dropSettings(this, flags));
         const title =
             flags.title ??
             (await this.ask('What are you asking people to send?', '--title', {
@@ -195,6 +206,108 @@ export class DropCreate extends DropCommand {
         this.log(drop.url);
         return drop;
     }
+}
+
+/** The Drop wizard: asks for each setting, suggesting what the flags said. */
+async function dropSettings(
+    command: FilemaxCommand,
+    flags: DropFlags,
+): Promise<Partial<DropFlags>> {
+    const title = await command.ask(
+        'What are you asking people to send?',
+        '--title',
+        { placeholder: 'Photos from the shoot', initialValue: flags.title },
+    );
+    const instructions = await command.askOptional('Instructions (optional)', {
+        initialValue: flags.instructions,
+        placeholder: 'Shown to people who open the link',
+    });
+    const days = <T extends string>(options: readonly T[]) =>
+        options.map((value) => ({
+            value,
+            label: value === '1' ? '1 day' : `${value} days`,
+        }));
+    const acceptDays = await command.choose(
+        'How long does the link accept uploads?',
+        days(['1', '7', '14', '30'] as const),
+        '--accept-days',
+        flags['accept-days'],
+    );
+    const keepDays = await command.choose(
+        'How long is each upload kept?',
+        days(['7', '14', '30'] as const),
+        '--keep-days',
+        flags['keep-days'],
+    );
+    const limited =
+        flags['max-file-size'] !== undefined ||
+        flags['max-upload-size'] !== undefined ||
+        Boolean(flags['file-type']?.length || flags.extension?.length);
+    if (!(await command.askYesNo('Limit what people can send?', limited)))
+        return {
+            title,
+            instructions,
+            'accept-days': acceptDays,
+            'keep-days': keepDays,
+            'max-file-size': undefined,
+            'max-upload-size': undefined,
+            'file-type': undefined,
+            extension: undefined,
+        };
+
+    const fileTypes = command.answer<Array<'documents' | 'images' | 'videos'>>(
+        await prompts.multiselect({
+            message: 'Only these kinds of files (none selected: any kind)',
+            options: (['documents', 'images', 'videos'] as const).map(
+                (value) => ({ value, label: value }),
+            ),
+            initialValues: flags['file-type'] ?? [],
+            required: false,
+        }),
+    );
+    const extensions = await command.askOptional(
+        'Only these extensions (optional)',
+        {
+            initialValue: flags.extension?.join(', '),
+            placeholder: 'pdf, indd',
+            validate: (value) =>
+                splitList(value).length > 20
+                    ? 'Up to 20 extensions'
+                    : undefined,
+        },
+    );
+    const size = (message: string, initial: number | undefined) =>
+        command.askOptional(message, {
+            initialValue:
+                initial === undefined ? undefined : formatBytes(initial),
+            placeholder: '2GB',
+            validate: (value) => {
+                try {
+                    parseBytes(value);
+                    return undefined;
+                } catch (error) {
+                    return (error as Error).message;
+                }
+            },
+        });
+    const maxFile = await size(
+        'Largest file people can send (optional)',
+        flags['max-file-size'],
+    );
+    const maxUpload = await size(
+        'Largest total per upload (optional)',
+        flags['max-upload-size'],
+    );
+    return {
+        title,
+        instructions,
+        'accept-days': acceptDays,
+        'keep-days': keepDays,
+        'file-type': fileTypes.length > 0 ? fileTypes : undefined,
+        extension: extensions ? splitList(extensions) : undefined,
+        'max-file-size': maxFile ? parseBytes(maxFile) : undefined,
+        'max-upload-size': maxUpload ? parseBytes(maxUpload) : undefined,
+    };
 }
 
 export class DropClose extends DropCommand {

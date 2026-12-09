@@ -1,5 +1,5 @@
 import * as prompts from '@clack/prompts';
-import { Flags } from '@oclif/core';
+import { Flags, type Interfaces } from '@oclif/core';
 import type { components } from '../api/schema.js';
 import { FilemaxCommand } from '../core/command.js';
 import { formatBytes } from '../core/format.js';
@@ -13,6 +13,7 @@ import {
 } from '../core/upload.js';
 
 type Transfer = components['schemas']['Transfer'];
+type SendFlags = Interfaces.InferredFlags<typeof Send.flags>;
 type TransferFile = components['schemas']['TransferFile'];
 
 const SIGN_BATCH = 100;
@@ -26,6 +27,7 @@ export class Send extends FilemaxCommand {
     static override examples = [
         '<%= config.bin %> send report.pdf photos/',
         '<%= config.bin %> send cut.mov --title "Final cut" --expires 14 --to anna@example.com',
+        '<%= config.bin %> send cut.mov --interactive',
         '<%= config.bin %> send --resume 9b1c… report.pdf photos/',
     ];
 
@@ -57,6 +59,12 @@ export class Send extends FilemaxCommand {
             description: 'Email the link to this address (up to 10)',
             multiple: true,
         }),
+        interactive: Flags.boolean({
+            char: 'i',
+            exclusive: ['resume'],
+            description:
+                'Choose each setting step by step; flags you pass become the suggested answers',
+        }),
         resume: Flags.string({
             description:
                 'Finish uploading a draft transfer from an earlier interrupted run',
@@ -65,8 +73,10 @@ export class Send extends FilemaxCommand {
     };
 
     async run(): Promise<Transfer> {
-        const { argv, flags } = await this.parse(Send);
+        const { argv, flags: parsed } = await this.parse(Send);
         const paths = argv as string[];
+        const flags = { ...parsed };
+        this.wizard(flags.interactive);
         if (paths.length === 0)
             this.error(
                 'Name the files or folders to send, like `filemax send report.pdf photos/`.',
@@ -87,6 +97,8 @@ export class Send extends FilemaxCommand {
                 `A transfer holds up to 1,000 files; these paths have ${local.length}.`,
                 { exit: 2 },
             );
+
+        if (flags.interactive) Object.assign(flags, await this.settings(flags));
 
         const api = await this.api();
         const draft = flags.resume
@@ -175,6 +187,84 @@ export class Send extends FilemaxCommand {
 
         this.log(transfer.url ?? '');
         return transfer;
+    }
+
+    /** The wizard: asks for each setting, suggesting what the flags said. */
+    private async settings(
+        flags: Pick<
+            SendFlags,
+            'title' | 'message' | 'expires' | 'members' | 'password' | 'to'
+        >,
+    ): Promise<Partial<SendFlags>> {
+        const title = await this.askOptional('Title (optional)', {
+            initialValue: flags.title,
+            placeholder: 'Shown on the transfer page',
+        });
+        const message = await this.askOptional('Message (optional)', {
+            initialValue: flags.message,
+            placeholder: 'For the people you send it to',
+        });
+        const expires = await this.choose(
+            'When does the link expire?',
+            (['1', '7', '14', '30'] as const).map((days) => ({
+                value: days,
+                label: days === '1' ? 'In 1 day' : `In ${days} days`,
+            })),
+            '--expires',
+            flags.expires,
+        );
+        const members =
+            !(await this.account()).organization.personal &&
+            (await this.choose(
+                'Who can open it?',
+                [
+                    { value: false, label: 'Anyone with the link' },
+                    {
+                        value: true,
+                        label: "Only your organization's members",
+                    },
+                ],
+                '--members',
+                flags.members,
+            ));
+        const password =
+            !members &&
+            (flags.password !== undefined ||
+                (await this.askYesNo(
+                    'Protect the link with a password?',
+                    false,
+                )))
+                ? (flags.password ??
+                  this.answer<string>(
+                      await prompts.password({
+                          message: 'Password',
+                          validate: (value) =>
+                              (value?.length ?? 0) >= 8
+                                  ? undefined
+                                  : 'Use 8 characters or more',
+                      }),
+                  ))
+                : undefined;
+        const to = await this.askOptional('Email the link to (optional)', {
+            initialValue: flags.to?.join(', '),
+            placeholder: 'anna@example.com, ben@example.com',
+            validate: (value) => {
+                const emails = splitList(value);
+                if (emails.length > 10) return 'Up to 10 addresses';
+                const wrong = emails.find(
+                    (email) => !/^\S+@\S+\.\S+$/.test(email),
+                );
+                return wrong ? `${wrong} is not an email address` : undefined;
+            },
+        });
+        return {
+            title,
+            message,
+            expires,
+            members,
+            password,
+            to: to ? splitList(to) : undefined,
+        };
     }
 
     /** New drafts list files in the order sent; a resumed one is matched by folder, name and size. */
@@ -288,6 +378,10 @@ export class Send extends FilemaxCommand {
         );
     }
 }
+
+/** Splits a list typed with commas or spaces. */
+export const splitList = (value: string): string[] =>
+    value.split(/[\s,]+/).filter(Boolean);
 
 /** Quotes a path for a POSIX shell, leaving plain ones as they are. */
 export const shellQuote = (path: string): string =>

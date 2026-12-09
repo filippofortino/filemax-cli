@@ -5,7 +5,58 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { accountKey, readConfig, writeConfig } from '../src/core/config.js';
 import { secretKeys } from '../src/core/secret.js';
-import { filemax, serve, tempDir } from './helpers.js';
+import { DropCreate } from '../src/commands/drop.js';
+import { SecretCreate } from '../src/commands/secret.js';
+import { Send } from '../src/commands/send.js';
+import { filemax, runCommand, serve, tempDir } from './helpers.js';
+
+/** Answers for the prompts, in order; each prompt's options are kept in `asked`. Without answers the real prompt runs. */
+const wizard = vi.hoisted(() => ({
+    answers: [] as unknown[],
+    asked: [] as Array<{ message: string } & Record<string, unknown>>,
+}));
+vi.mock('@clack/prompts', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@clack/prompts')>();
+    const scripted =
+        <T extends (options: never) => unknown>(prompt: T) =>
+        (options: Parameters<T>[0]) => {
+            if (wizard.answers.length === 0) return prompt(options);
+            wizard.asked.push(options as never);
+            return Promise.resolve(wizard.answers.shift());
+        };
+    return {
+        ...actual,
+        text: scripted(actual.text),
+        password: scripted(actual.password),
+        select: scripted(actual.select),
+        multiselect: scripted(actual.multiselect),
+        confirm: scripted(actual.confirm),
+        progress: () => ({ start() {}, advance() {}, stop() {}, error() {} }),
+    };
+});
+
+/** Runs the CLI as if in a terminal, answering its prompts in order. */
+async function inTerminal(
+    answers: unknown[],
+    command: Parameters<typeof runCommand>[0],
+    ...argv: string[]
+) {
+    const ci = process.env.CI;
+    const tty = process.stdin.isTTY;
+    delete process.env.CI;
+    process.stdin.isTTY = true;
+    wizard.answers = [...answers];
+    wizard.asked = [];
+    try {
+        const result = await runCommand(command, ...argv);
+        expect(wizard.answers).toEqual([]);
+        return result;
+    } finally {
+        process.stdin.isTTY = tty;
+        if (ci !== undefined) process.env.CI = ci;
+        wizard.answers = [];
+    }
+}
 
 const TOKEN = 'fmx_test';
 const PERSONAL_TOKEN = 'fmx_personal';
@@ -33,7 +84,10 @@ async function fakeFilemax(options: { failPartOnce?: number } = {}) {
     const revoked: string[] = [];
     const exchanges: Array<{ code: string; code_verifier: string }> = [];
     const secrets = new Map<string, Record<string, unknown>>();
-    const hooks: { onRevoke?: () => Promise<void> } = {};
+    const drops: Array<Record<string, unknown>> = [];
+    const hooks: { onRevoke?: () => Promise<void>; failEmails?: boolean } = {};
+    const created: Array<Record<string, unknown>> = [];
+    const emailed: string[][] = [];
     let failures = options.failPartOnce === undefined ? 0 : 1;
     let nextId = 1;
 
@@ -186,12 +240,23 @@ async function fakeFilemax(options: { failPartOnce?: number } = {}) {
                     );
                 return;
             }
+            case 'POST /drops':
+                drops.push(body);
+                return {
+                    data: {
+                        id: randomUUID(),
+                        ...body,
+                        url: `${api.url}/d/abc`,
+                        closes_at: new Date().toISOString(),
+                    },
+                };
             case 'GET /secrets?status=all&page=1&per_page=25':
                 return { data: [...secrets.values()] };
             case 'DELETE /secrets/:id':
                 secrets.get(request.url!.split('/').pop()!)!.reason = 'deleted';
                 return;
             case 'POST /transfers': {
+                created.push(body);
                 const id = `t${nextId++}`;
                 const files = (
                     body.files as Array<{
@@ -240,6 +305,10 @@ async function fakeFilemax(options: { failPartOnce?: number } = {}) {
                 file!.status = 'ready';
                 return { data: file };
             }
+            case 'POST /transfers/:id/recipients':
+                if (hooks.failEmails) break;
+                emailed.push(body.emails);
+                return { data: resource(transfer!) };
             case 'POST /transfers/:id/finalize':
                 transfer!.status = 'ready';
                 transfer!.url = `${api.url}/t/share-${transfer!.id}`;
@@ -264,6 +333,9 @@ async function fakeFilemax(options: { failPartOnce?: number } = {}) {
         revoked,
         exchanges,
         secrets,
+        drops,
+        created,
+        emailed,
         hooks,
         servers: [api.server, storage.server] as Server[],
     };
@@ -577,6 +649,7 @@ describe('send and download', () => {
 
     it('prints the live link when emailing it fails', async () => {
         const paths = await sampleFiles();
+        fake.hooks.failEmails = true;
         let stderr = '';
         const spy = vi
             .spyOn(console, 'error')
@@ -668,5 +741,102 @@ describe('secrets', () => {
             (await filemax('secret:revoke', created.id, '--force')).json,
         ).toEqual({ id: created.id, revoked: true });
         expect(fake.secrets.get(created.id)!.reason).toBe('deleted');
+    });
+});
+
+describe('interactive wizard', () => {
+    beforeEach(async () => {
+        fake = await fakeFilemax();
+        process.env.FILEMAX_TOKEN = TOKEN;
+        process.env.FILEMAX_URL = fake.url;
+    });
+
+    it('asks for every transfer setting, suggesting what the flags said', async () => {
+        const { exitCode } = await inTerminal(
+            [
+                'Final cut',
+                '',
+                '14',
+                false,
+                true,
+                'correct horse',
+                'anna@example.com, ben@example.com',
+            ],
+            Send,
+            ...(await sampleFiles()),
+            '-i',
+            '--title',
+            'Draft cut',
+            '--expires',
+            '30',
+        );
+        expect(exitCode).toBe(0);
+        expect(wizard.asked[0]).toMatchObject({ initialValue: 'Draft cut' });
+        expect(wizard.asked[2]).toMatchObject({ initialValue: '30' });
+
+        const [transfer] = [...fake.transfers.values()];
+        expect(transfer!.status).toBe('ready');
+        expect(fake.emailed).toEqual([['anna@example.com', 'ben@example.com']]);
+        expect(fake.created[0]).toMatchObject({
+            title: 'Final cut',
+            message: null,
+            expires_in_days: 14,
+            visibility: 'public',
+            password_protected: true,
+            password: 'correct horse',
+        });
+    });
+
+    it('asks for Drop limits only when wanted', async () => {
+        const { exitCode } = await inTerminal(
+            [
+                'Photos from the shoot',
+                'RAW files please',
+                '14',
+                '7',
+                true,
+                ['images'],
+                '.CR3, nef',
+                '2GB',
+                '',
+            ],
+            DropCreate,
+            '--interactive',
+        );
+        expect(exitCode).toBe(0);
+        expect(fake.drops).toEqual([
+            {
+                title: 'Photos from the shoot',
+                instructions: 'RAW files please',
+                accept_days: 14,
+                keep_days: 7,
+                max_file_size: 2_000_000_000,
+                max_submission_size: null,
+                file_types: ['images'],
+                extensions: ['cr3', 'nef'],
+            },
+        ]);
+    });
+
+    it('asks for the secret settings after its text', async () => {
+        await writeFile(join(work, 'key.txt'), 'ssh-ed25519 AAAA');
+        const { exitCode } = await inTerminal(
+            ['Deploy key', '5', '1h', false],
+            SecretCreate,
+            '--file',
+            join(work, 'key.txt'),
+            '-i',
+        );
+        expect(exitCode).toBe(0);
+        expect([...fake.secrets.values()][0]).toMatchObject({
+            label: 'Deploy key',
+            max_views: 5,
+            expires_in_hours: 1,
+        });
+    });
+
+    it('needs a terminal', async () => {
+        const { exitCode } = await filemax('drop:create', '-i');
+        expect(exitCode).toBe(2);
     });
 });
