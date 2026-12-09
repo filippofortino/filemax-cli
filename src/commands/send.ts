@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import * as prompts from '@clack/prompts';
 import { Flags, type Interfaces } from '@oclif/core';
 import type { components } from '../api/schema.js';
@@ -75,8 +76,12 @@ export class Send extends FilemaxCommand {
     async run(): Promise<Transfer> {
         const { argv, flags: parsed } = await this.parse(Send);
         const paths = argv as string[];
-        const flags = { ...parsed };
-        this.wizard(flags.interactive);
+        const flags = {
+            ...parsed,
+            interactive: this.wizard(parsed.interactive),
+        };
+        if (flags.interactive && paths.length === 0)
+            paths.push(...(await this.askPaths()));
         if (paths.length === 0)
             this.error(
                 'Name the files or folders to send, like `filemax send report.pdf photos/`.',
@@ -187,6 +192,28 @@ export class Send extends FilemaxCommand {
 
         this.log(transfer.url ?? '');
         return transfer;
+    }
+
+    /** The wizard's first step when no paths were typed: one file or folder at a time. */
+    private async askPaths(): Promise<string[]> {
+        const paths: string[] = [];
+        do {
+            paths.push(
+                this.answer<string>(
+                    await prompts.path({
+                        message:
+                            paths.length === 0
+                                ? 'What do you want to send?'
+                                : 'Also send',
+                        validate: (value) =>
+                            value && existsSync(value)
+                                ? undefined
+                                : 'No file or folder there',
+                    }),
+                ),
+            );
+        } while (await this.askYesNo('Add another file or folder?', false));
+        return paths;
     }
 
     /** The wizard: asks for each setting, suggesting what the flags said. */

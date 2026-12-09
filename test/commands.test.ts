@@ -28,6 +28,7 @@ vi.mock('@clack/prompts', async (importOriginal) => {
         ...actual,
         text: scripted(actual.text),
         password: scripted(actual.password),
+        path: scripted(actual.path),
         select: scripted(actual.select),
         multiselect: scripted(actual.multiselect),
         confirm: scripted(actual.confirm),
@@ -832,6 +833,29 @@ describe('interactive wizard', () => {
             label: 'Deploy key',
             max_views: 5,
             expires_in_hours: 1,
+        });
+    });
+
+    it('opens when a command is typed bare in a terminal', async () => {
+        const [report, photos] = await sampleFiles();
+        const { exitCode } = await inTerminal(
+            [report, true, photos, false, '', '', '1', false, false, ''],
+            Send,
+        );
+        expect(exitCode).toBe(0);
+        expect(fake.created[0]).toMatchObject({
+            expires_in_days: 1,
+            visibility: 'public',
+        });
+        expect(fake.created[0]!.files).toHaveLength(3);
+
+        expect(
+            (await inTerminal(['Contracts', '', '7', '30', false], DropCreate))
+                .exitCode,
+        ).toBe(0);
+        expect(fake.drops[0]).toMatchObject({
+            title: 'Contracts',
+            file_types: null,
         });
     });
 

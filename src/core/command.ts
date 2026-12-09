@@ -94,14 +94,17 @@ export abstract class FilemaxCommand extends Command {
             : headers;
     }
 
-    /** Whether to walk through every setting: `--interactive` was passed, which needs a terminal. */
+    /**
+     * Whether to walk through every setting: `--interactive` was passed (which needs a terminal),
+     * or the command was typed bare in a terminal.
+     */
     wizard(asked: boolean): boolean {
         if (asked && !this.interactive)
             this.error(
                 '--interactive needs a terminal. Pass the settings as flags instead.',
                 { exit: 2 },
             );
-        return asked;
+        return asked || (this.interactive && this.argv.length === 0);
     }
 
     /** Asks when interactive; otherwise stops and says which argument or flag is missing. */
