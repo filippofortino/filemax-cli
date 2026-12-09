@@ -1,6 +1,6 @@
 name: release
 
-# Push a tag like v0.2.0 (matching package.json's version) to publish a release with the package attached, and to npm.
+# Push a tag like v0.2.0 (matching package.json's version) to publish a release with the package attached, and to stage it on npm.
 on:
   push:
     tags: ['v*']
@@ -30,9 +30,10 @@ jobs:
       - run: gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" filemax-cli-*.tgz --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
-      # Trusted publishing needs npm 11.5.1 or newer; Node 22 ships npm 10.
+      # Trusted publishing and staging need npm 11.15 or newer; Node 22 ships npm 10.
       - run: npm install -g npm@12.2.3
-      - run: npm publish filemax-cli-*.tgz
+      # Staged: the version goes live only once a maintainer approves it with 2FA on npmjs.com.
+      - run: npm stage publish filemax-cli-*.tgz
 
   # The repo doubles as its own Homebrew tap, so main's formula follows the latest release.
   formula:
