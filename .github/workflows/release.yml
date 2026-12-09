@@ -1,12 +1,14 @@
 name: release
 
-# Push a tag like v0.2.0 (matching package.json's version) to publish a release with the package attached.
+# Push a tag like v0.2.0 (matching package.json's version) to publish a release with the package attached, and to npm.
 on:
   push:
     tags: ['v*']
 
 permissions:
   contents: write
+  # npm trusted publishing: npm swaps this OIDC token for a one-off publish token, so no secret is stored.
+  id-token: write
 
 jobs:
   release:
@@ -19,13 +21,17 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          registry-url: https://registry.npmjs.org
       - run: npm ci
       - run: test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
       - run: npm test
       - run: npm pack
-      - run: gh release create "$GITHUB_REF_NAME" filemax-cli-*.tgz --generate-notes
+      - run: gh release create "$GITHUB_REF_NAME" filemax-*.tgz --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
+      # Trusted publishing needs npm 11.5.1 or newer; Node 22 ships npm 10.
+      - run: npm install -g npm@12.2.3
+      - run: npm publish filemax-*.tgz
 
   # The repo doubles as its own Homebrew tap, so main's formula follows the latest release.
   formula:
@@ -35,11 +41,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
-      - run: gh release download "$GITHUB_REF_NAME" --pattern 'filemax-cli-*.tgz'
+      - run: gh release download "$GITHUB_REF_NAME" --pattern 'filemax-*.tgz'
         env:
           GH_TOKEN: ${{ github.token }}
       - run: |
-          file=$(ls filemax-cli-*.tgz)
+          file=$(ls filemax-*.tgz)
           sum=$(sha256sum "$file" | cut -d ' ' -f 1)
           url="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$file"
           sed -i -E "s|^  url \".*\"|  url \"$url\"|; s|^  sha256 \".*\"|  sha256 \"$sum\"|" Formula/filemax.rb
