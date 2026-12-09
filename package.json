@@ -1,17 +1,23 @@
 {
-    "name": "filemax-cli",
+    "name": "@filemax/cli",
     "version": "0.1.0",
-    "private": true,
     "description": "Send and receive files with Filemax from the terminal",
     "license": "UNLICENSED",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/filippofortino/filemax-cli.git"
+    },
     "bin": {
-        "filemax": "./bin/run.js"
+        "filemax": "bin/run.js"
     },
     "files": [
         "bin/run.js",
         "dist"
     ],
     "type": "module",
+    "publishConfig": {
+        "access": "public"
+    },
     "scripts": {
         "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json",
         "prepare": "npm run build",
