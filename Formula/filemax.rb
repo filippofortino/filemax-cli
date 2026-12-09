@@ -2,8 +2,8 @@
 class Filemax < Formula
   desc "Send and receive files with Filemax from the terminal"
   homepage "https://github.com/filippofortino/filemax-cli"
-  url "https://github.com/filippofortino/filemax-cli/releases/download/v0.1.0/filemax-cli-0.1.0.tgz"
-  sha256 "e078140ce03170351dd6382dd5462fe255261325e05b946ce5ebc327bb884267"
+  url "https://github.com/filippofortino/filemax-cli/releases/download/v0.2.0/filemax-cli-0.2.0.tgz"
+  sha256 "2cdd80e8b21181bd7cf114e489ff53f7d35b0ec5537e767a8be2e3a04cc59362"
 
   depends_on "node"
 
