@@ -22,6 +22,7 @@ export class SecretCreate extends FilemaxCommand {
         'cat .env | <%= config.bin %> secret:create --label "Staging .env"',
         '<%= config.bin %> secret:create --file id_ed25519 --views 5 --expires 7d',
         '<%= config.bin %> secret:create --split',
+        '<%= config.bin %> secret:create --file id_ed25519 --interactive',
     ];
     static override flags = {
         file: Flags.string({
@@ -44,10 +45,17 @@ export class SecretCreate extends FilemaxCommand {
             description:
                 'Print the link and its key apart, to send them through different channels',
         }),
+        interactive: Flags.boolean({
+            char: 'i',
+            description:
+                'Choose each setting step by step; flags you pass become the suggested answers',
+        }),
     };
 
     async run(): Promise<Secret & { link: string; key: string }> {
-        const { flags } = await this.parse(SecretCreate);
+        const { flags: parsed } = await this.parse(SecretCreate);
+        const flags = { ...parsed };
+        const wizard = this.wizard(flags.interactive);
         const text = flags.file
             ? await readFile(flags.file, 'utf8')
             : process.stdin.isTTY
@@ -56,6 +64,35 @@ export class SecretCreate extends FilemaxCommand {
                 })
               : await readStdin();
         if (!text.trim()) this.error('Nothing to share: the text is empty.');
+        if (wizard) {
+            flags.label = await this.askOptional('Label (optional)', {
+                initialValue: flags.label,
+                placeholder: 'Shown to you only, in your list of secrets',
+            });
+            flags.views = await this.choose(
+                'How many times does it open?',
+                [
+                    { value: '1', label: 'Once' },
+                    { value: '5', label: '5 times' },
+                ] as const,
+                '--views',
+                flags.views,
+            );
+            flags.expires = await this.choose(
+                'When does it stop opening?',
+                [
+                    { value: '1h', label: 'In 1 hour' },
+                    { value: '24h', label: 'In 24 hours' },
+                    { value: '7d', label: 'In 7 days' },
+                ] as const,
+                '--expires',
+                flags.expires,
+            );
+            flags.split = await this.askYesNo(
+                'Print the link and its key apart, to send them through different channels?',
+                flags.split,
+            );
+        }
 
         const { key, payload, verifier } = await encryptSecret(text);
         // The server's limit on the ciphertext, checked here so the text is never sent in vain.

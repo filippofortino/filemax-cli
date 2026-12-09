@@ -36,6 +36,8 @@ cat .env | filemax secret:create --label "Staging .env"
 
 `filemax org:switch` moves between the organizations you signed in to, and `filemax logout` revokes the token it forgets. Every command has `--help`, and asks for anything you leave out.
 
+`send`, `drop:create` and `secret:create` take every setting as a flag (`--expires 14`, `--members`, `--password`, `--accept-days 30`, `--file-type images`, `--views 5`…). Type one of them bare (`filemax send`) or add `-i` to choose each one step by step instead: flags you pass become the suggested answers, as in `filemax send cut.mov -i --expires 14`.
+
 `secret:create` encrypts the text on your machine, the same way the web app does: Filemax only gets the ciphertext, and the key travels in the link after `#`.
 
 Over SSH, or anywhere the browser can't reach this machine, create a token in Filemax under **Settings › API tokens** and pipe it in: `echo $TOKEN | filemax login`.

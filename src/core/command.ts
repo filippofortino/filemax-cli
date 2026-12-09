@@ -94,11 +94,25 @@ export abstract class FilemaxCommand extends Command {
             : headers;
     }
 
+    /**
+     * Whether to walk through every setting: `--interactive` was passed (which needs a terminal),
+     * or the command was typed bare in a terminal.
+     */
+    wizard(asked: boolean): boolean {
+        if (asked && !this.interactive)
+            this.error(
+                '--interactive needs a terminal. Pass the settings as flags instead.',
+                { exit: 2 },
+            );
+        return asked || (this.interactive && this.argv.length === 0);
+    }
+
     /** Asks when interactive; otherwise stops and says which argument or flag is missing. */
     async choose<T>(
         message: string,
         choices: Choice<T>[],
         missing: string,
+        initialValue?: T,
     ): Promise<T> {
         if (!this.interactive) this.error(`Missing ${missing}.`, { exit: 2 });
         if (choices.length === 0)
@@ -109,6 +123,7 @@ export abstract class FilemaxCommand extends Command {
             await prompts.select<T>({
                 message,
                 options: choices as prompts.Option<T>[],
+                initialValue,
             }),
         );
     }
@@ -137,6 +152,36 @@ export abstract class FilemaxCommand extends Command {
         ).trim();
     }
 
+    /** Asks for text that may be left empty, which answers undefined. Only call it when interactive. */
+    async askOptional(
+        message: string,
+        options: {
+            placeholder?: string;
+            initialValue?: string;
+            validate?: (value: string) => string | undefined;
+        } = {},
+    ): Promise<string | undefined> {
+        const { validate, ...rest } = options;
+        const value = this.answer<string | undefined>(
+            await prompts.text({
+                message,
+                ...rest,
+                validate: (input) =>
+                    input?.trim() && validate
+                        ? validate(input.trim())
+                        : undefined,
+            }),
+        );
+        return value?.trim() || undefined;
+    }
+
+    /** A yes or no question. Only call it when interactive. */
+    async askYesNo(message: string, initialValue: boolean): Promise<boolean> {
+        return this.answer<boolean>(
+            await prompts.confirm({ message, initialValue }),
+        );
+    }
+
     /** Asks before something that can't be undone; `--force` (or no terminal) skips the question. */
     async confirm(message: string, force: boolean): Promise<void> {
         if (force) return;
@@ -150,7 +195,7 @@ export abstract class FilemaxCommand extends Command {
             this.exit(1);
     }
 
-    private answer<T>(value: T | symbol): T {
+    answer<T>(value: T | symbol): T {
         if (prompts.isCancel(value)) {
             prompts.cancel('Cancelled.');
             this.exit(1);

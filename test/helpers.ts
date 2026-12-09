@@ -32,6 +32,32 @@ async function sourceConfig(): Promise<Config> {
 export async function filemax(
     ...argv: string[]
 ): Promise<{ json: any; exitCode: number }> {
+    return capture(async () => run(argv, await sourceConfig()));
+}
+
+/**
+ * Runs one command class imported by the test, so modules the test mocks apply to it
+ * (oclif's own loader would import a separate copy).
+ */
+export async function runCommand(
+    command: { run(argv: string[], config: Config): Promise<unknown> },
+    ...argv: string[]
+): Promise<{ json: any; exitCode: number }> {
+    return capture(async () => {
+        try {
+            await command.run(argv, await sourceConfig());
+        } catch (error) {
+            // `run` above handles errors through oclif's handler; a class run leaves that to the caller.
+            const exit = (error as { oclif?: { exit?: number } }).oclif?.exit;
+            if (exit === undefined) throw error;
+            process.exitCode = exit;
+        }
+    });
+}
+
+async function capture(
+    execute: () => Promise<unknown>,
+): Promise<{ json: any; exitCode: number }> {
     let output = '';
     // oclif prints through console.log.
     const write = vi
@@ -41,13 +67,19 @@ export async function filemax(
         });
     process.exitCode = undefined;
     try {
-        await run(argv, await sourceConfig());
+        await execute();
     } finally {
         write.mockRestore();
     }
     const exitCode = Number(process.exitCode ?? 0);
     process.exitCode = undefined;
-    return { json: output.trim() ? JSON.parse(output) : undefined, exitCode };
+    let json: unknown;
+    try {
+        json = output.trim() ? JSON.parse(output) : undefined;
+    } catch {
+        // A command in a terminal prints text, not JSON.
+    }
+    return { json, exitCode };
 }
 
 export async function tempDir(): Promise<string> {
